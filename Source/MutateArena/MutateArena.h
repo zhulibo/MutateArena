@@ -42,12 +42,16 @@ namespace Sockets
 // 骨骼名称
 namespace Bones
 {
-	// 3P
+	// human 3P
+	inline const FName Spine05(TEXT("spine_05"));
+	inline const FName RightUpperArm(TEXT("upperarm_r"));
 	inline const FName VBRightHand(TEXT("VB spine_05_hand_r"));
 	inline const FName RightHand(TEXT("hand_r"));
-	// 1P
+	// human 1P
 	inline const FName VBWeaponRoot(TEXT("VB root_weapon_root"));
 	inline const FName WeaponRoot(TEXT("weapon_root"));
+	// mutant 3P
+	// mutant 1P
 }
 
 // 蒙太奇片段

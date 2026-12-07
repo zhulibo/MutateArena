@@ -104,11 +104,14 @@ protected:
 	// 主线程缓存的当前动作蒙太奇播放状态（供子类与动画工作线程安全读取）
 	bool bIsPlayingActionMontage = false;
 
+	// 主线程缓存的持枪状态与程序化动作激活权重（供子类在动画工作线程中读取）
+	bool bHasWeapon = false;
+	float SwaySuppressAlpha = 0.f;
+
 private:
 	TWeakObjectPtr<const AEquipment> PrevEquipment;
 	// 主线程缓存的角色装备状态（供动画工作线程安全读取）
 	bool bHasEquipment = false;
-	bool bHasWeapon = false;
 	bool bRawIsAiming = false;
 	float CachedADSTime = 0.2f;
 
@@ -124,7 +127,6 @@ private:
 	float SwayPhase = 0.f;
 	float SmoothedSpeedRatio = 0.f;
 	float SmoothedStrafeRatio = 0.f;
-	float SwaySuppressAlpha = 0.f;
 	FVector CurrentSwayLocation = FVector::ZeroVector;
 	FRotator CurrentSwayRotation = FRotator::ZeroRotator;
 

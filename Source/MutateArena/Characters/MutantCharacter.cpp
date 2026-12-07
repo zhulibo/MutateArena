@@ -48,6 +48,7 @@ void AMutantCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
+	DOREPLIFETIME_CONDITION(ThisClass, MutantName, COND_InitialOnly);
 	DOREPLIFETIME(ThisClass, bSuckedDry);
 	DOREPLIFETIME(ThisClass, bIsLightAttack);
 	DOREPLIFETIME(ThisClass, bKilledByMelee);
@@ -62,11 +63,7 @@ void AMutantCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	
-	if (!AssetSubsystem) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
-    
-	MutantAsset = AssetSubsystem->GetMutantAssetByName(MutantName);
-	check(MutantAsset);
+	GetMutantAsset();
 
 	if (HasAuthority())
 	{
@@ -76,6 +73,23 @@ void AMutantCharacter::BeginPlay()
 	UGameplayStatics::SpawnSoundAttached(MutantAsset->BornSound, GetMesh());
     
 	SetMutantTraceObjectTypes();
+}
+
+const UMutantAsset* AMutantCharacter::GetMutantAsset()
+{
+	if (MutantAsset == nullptr)
+	{
+		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+		check(AssetSubsystem);
+		MutantAsset = AssetSubsystem->GetMutantAssetByName(MutantName);
+		check(MutantAsset);
+	}
+	return MutantAsset;
+}
+
+const UCharacterAsset* AMutantCharacter::GetCharacterAsset()
+{
+	return GetMutantAsset();
 }
 
 void AMutantCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -151,6 +165,7 @@ void AMutantCharacter::PossessedBy(AController* NewController)
 			}
 		}
 		
+		GetMutantAsset();
 		ASC->GiveAbility(FGameplayAbilitySpec(MutantAsset->SkillAbility, 1, INDEX_NONE, this));
 	}
 }
@@ -598,11 +613,14 @@ void AMutantCharacter::DropBlood(USkeletalMeshComponent* MeshComp, AActor* Other
 {
 	ABaseCharacter* OverlappedCharacter = Cast<ABaseCharacter>(OtherActor);
 
-	if (OverlappedCharacter == nullptr || OverlappedCharacter->BloodEffect == nullptr) return;
+	if (OverlappedCharacter == nullptr) return;
+
+	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+	UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 
 	auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
-		OverlappedCharacter->BloodEffect,
+		CharacterCommonAsset->BloodEffect,
 		TraceHitResult.ImpactPoint,
 		TraceHitResult.ImpactNormal.Rotation()
 	);
@@ -614,7 +632,7 @@ void AMutantCharacter::DropBlood(USkeletalMeshComponent* MeshComp, AActor* Other
 	
 	auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
-		OverlappedCharacter->BloodSmokeEffect,
+		CharacterCommonAsset->BloodSmokeEffect,
 		TraceHitResult.ImpactPoint,
 		TraceHitResult.ImpactNormal.Rotation()
 	);

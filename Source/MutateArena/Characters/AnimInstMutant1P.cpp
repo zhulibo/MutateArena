@@ -93,9 +93,4 @@ void UAnimInstMutant1P::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 		}
 	}
 	// TODO 非本地角色躯体闪动暂未处理
-
-	// 根据AimPitch计算骨骼偏移量
-	Spine_01_Rotator.Roll = UKismetMathLibrary::MapRangeClamped(AimPitch, -90.f, 90.f, 10.f, -10.f);
-	Spine_02_Rotator.Roll = UKismetMathLibrary::MapRangeClamped(AimPitch, -90.f, 90.f, 10.f, -10.f);
-	Spine_03_Rotator.Roll = UKismetMathLibrary::MapRangeClamped(AimPitch, -90.f, 90.f, 70.f, -70.f);
 }

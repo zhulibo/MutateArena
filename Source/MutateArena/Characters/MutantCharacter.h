@@ -19,10 +19,11 @@ class MUTATEARENA_API AMutantCharacter : public ABaseCharacter, public IInteract
 public:
 	AMutantCharacter(const FObjectInitializer& ObjectInitializer);
 	
-	UPROPERTY()
+	// 值由 AMutationMode::SpawnMutantCharacter 延迟生成时传入
+	UPROPERTY(Replicated)
 	EMutantName MutantName;
-	UPROPERTY(Transient)
-	TObjectPtr<const UMutantAsset> MutantAsset = nullptr;
+	const UMutantAsset* GetMutantAsset();
+	virtual const UCharacterAsset* GetCharacterAsset() override;
 
 	float LastRepelTime = 0.f;
 	UPROPERTY()
@@ -41,6 +42,8 @@ public:
 	virtual void Destroyed() override;
 
 protected:
+	UPROPERTY(Transient)
+	TObjectPtr<const UMutantAsset> MutantAsset = nullptr;
 	UPROPERTY()
 	class AMutationMode* MutationMode;
 	UPROPERTY()

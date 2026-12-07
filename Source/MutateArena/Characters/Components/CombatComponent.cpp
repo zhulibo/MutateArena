@@ -276,8 +276,7 @@ void UCombatComponent::GiveEquipment(AEquipment* Equipment)
 	if (HumanChar == nullptr) HumanChar = Cast<AHumanCharacter>(GetOwner());
 	if (Equipment == nullptr || HumanChar == nullptr) return;
 
-	const UEquipmentAsset* EquipAsset = Equipment->EnsureEquipmentAsset();
-	if (EquipAsset == nullptr) return;
+	const UEquipmentAsset* EquipAsset = Equipment->GetEquipmentAsset();
 
 	const EEquipmentSlot EquipSlot = EquipAsset->GetEquipmentSlot();
 	const bool bIsCurrent = (CurEquipmentSlot == EquipSlot);
@@ -345,14 +344,15 @@ void UCombatComponent::HolsterEquipment(AEquipment* Equipment)
 void UCombatComponent::AttachToHand(AEquipment* Equipment, FName SocketNameSuffix)
 {
 	if (HumanChar == nullptr) HumanChar = Cast<AHumanCharacter>(GetOwner());
-	if (HumanChar == nullptr || Equipment == nullptr || Equipment->EnsureEquipmentAsset() == nullptr) return;
+	if (HumanChar == nullptr || Equipment == nullptr) return;
+	const UEquipmentAsset* EquipAsset = Equipment->GetEquipmentAsset();
 	
 	// 先让武器Actor自身附着到角色身上，确保在 AHumanCharacter::SetFirstPersonViewMode 中调用 GetAttachedActors 能找到当前手持的武器！
 	Equipment->AttachToActor(HumanChar, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 
 	if (HumanChar->BodyMesh && Equipment->EquipmentMesh)
 	{
-		FString EquipmentSocketStr = StaticEnum<EEquipmentName>()->GetNameStringByValue(static_cast<int64>(Equipment->EquipmentAsset->GetParentEquipmentName())) + SocketNameSuffix.ToString();
+		FString EquipmentSocketStr = StaticEnum<EEquipmentName>()->GetNameStringByValue(static_cast<int64>(EquipAsset->GetParentEquipmentName())) + SocketNameSuffix.ToString();
 		Equipment->EquipmentMesh->AttachToComponent(HumanChar->BodyMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, FName(*EquipmentSocketStr));
 	}
 
@@ -365,11 +365,11 @@ void UCombatComponent::AttachToHand(AEquipment* Equipment, FName SocketNameSuffi
 	Equipment->SetState(EEquipmentState::Equipped);
 
 	// 挂载动画层
-	if (TSubclassOf<UAnimInstHuman1P_Layer> LayerClass = Equipment->EquipmentAsset->GetAnimInstHuman1P_Layer())
+	if (TSubclassOf<UAnimInstHuman1P_Layer> LayerClass = EquipAsset->GetAnimInstHuman1P_Layer())
 	{
 		HumanChar->Mesh1P->LinkAnimClassLayers(LayerClass);
 	}
-	if (TSubclassOf<UAnimInstHuman_Layer> LayerClass = Equipment->EquipmentAsset->GetAnimInstHuman_Layer())
+	if (TSubclassOf<UAnimInstHuman_Layer> LayerClass = EquipAsset->GetAnimInstHuman_Layer())
 	{
 		HumanChar->BodyMesh->LinkAnimClassLayers(LayerClass);
 	}

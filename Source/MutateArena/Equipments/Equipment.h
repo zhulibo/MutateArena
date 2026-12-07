@@ -56,14 +56,16 @@ public:
 	UPROPERTY(Replicated)
 	EEquipmentName EquipmentName = EEquipmentName::None;
 
-	UPROPERTY(Transient)
-	TObjectPtr<const UEquipmentAsset> EquipmentAsset = nullptr;
+	// 懒加载装备数据资产（客户端 OnRep 可能早于 BeginPlay 执行）
+	const UEquipmentAsset* GetEquipmentAsset();
 
 	UAnimInstEquipment* GetEquipmentAnimInst();
 	UAnimInstEquipment* GetEquipmentAnimInst1P();
 	USkeletalMeshComponent* GetVisibleEquipmentMesh() const;
 
 protected:
+	UPROPERTY(Transient)
+	TObjectPtr<const UEquipmentAsset> EquipmentAsset = nullptr;
 	UPROPERTY()
 	UAnimInstEquipment* AnimInstEquipment;
 	UPROPERTY()
@@ -103,9 +105,6 @@ protected:
 	UPROPERTY(Replicated)
 	ETeam OwnerTeam = ETeam::NoTeam;
 	void SetOwnerTeam();
-	
-public:
-	const UEquipmentAsset* EnsureEquipmentAsset();
 
 protected:
 	TWeakObjectPtr<class AHumanCharacter> LastDropper;

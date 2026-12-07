@@ -7,6 +7,7 @@
 #include "BaseCharacter.generated.h"
 
 class USceneCaptureComponent2D;
+class UCharacterAsset;
 enum class ECommonInputType : uint8;
 
 UCLASS()
@@ -115,12 +116,10 @@ protected:
 	class UMAAbilitySystemComponent* ASC;
 	UPROPERTY()
 	class UAttributeSetBase* AttributeSetBase;
-	UPROPERTY(EditAnywhere)
-	TSubclassOf<class UGameplayEffect> DefaultAttrEffect;
 	virtual void InitAbilityActorInfo();
 	virtual void OnASCInit();
 	void OnEnhancedVisionTagChanged(FGameplayTag GameplayTag, int NewCount);
-	
+
 public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	UAttributeSetBase* GetAttributeSetBase();
@@ -135,10 +134,9 @@ public:
 
 	UPROPERTY()
 	FColor BloodColor;
-	UPROPERTY(EditAnywhere)
-	class UNiagaraSystem* BloodEffect;
-	UPROPERTY(EditAnywhere)
-	UNiagaraSystem* BloodSmokeEffect;
+
+	// 懒加载角色数据资产（PossessedBy 可能早于 BeginPlay，客户端 Multicast 也可能早于 BeginPlay）
+	virtual const UCharacterAsset* GetCharacterAsset() PURE_VIRTUAL(ABaseCharacter::GetCharacterAsset, return nullptr;);
 protected:
 	// 基础运动
 	virtual void MoveStarted(const struct FInputActionValue& Value) {}
@@ -194,8 +192,6 @@ protected:
 	// 跌落
 	virtual void Landed(const FHitResult& Hit) override;
 	float CalcFallDamageRate();
-	UPROPERTY(EditAnywhere)
-	class UMetaSoundSource* OuchSound;
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastPlayOuchSound(float DamageRate);
 	void LocalPlayOuchSound(float DamageRate);
@@ -206,12 +202,6 @@ protected:
 	void GetFootstepAudioSettings(float& OutVolumeMultiplier, class USoundAttenuation*& OutAttenuation);
 	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
 
-	// 无线电
-	UPROPERTY(EditAnywhere)
-	TArray<UMetaSoundSource*> RadioSounds;
-	// https://aistudio.google.com/generate-speech 提示语：我在制作一款射击游戏，我需要生成游戏中的无线电语音，类似于cs中的无线电
-	// 文本：Storm the front / Good job / Affirmative / Enemy spotted / Keep front line team / Stick together team / Negative / Follow me
-	// 嗓音：Solider 萨达奇比亚 Tank 土卫二 Ghost 带领
 public:
 	void SendRadio(int32 RadioIndex);
 protected:

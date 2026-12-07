@@ -16,6 +16,7 @@
 #include "Data/EquipmentAsset.h"
 #include "Engine/GameInstance.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/Characters/Data/CharacterAsset.h"
 
 AMelee::AMelee()
 {
@@ -32,9 +33,6 @@ void AMelee::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimePr
 void AMelee::BeginPlay()
 {
 	Super::BeginPlay();
-	
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
 
 	FragMelee = EquipmentAsset->FindFragmentByClass<UFragMelee>();
 	check(FragMelee); // 强制判空，后续不再校验是否为空
@@ -48,7 +46,7 @@ void AMelee::Tick(float DeltaTime)
 
 	// 根据当前视角选择可见的刀网格体（1P 为 EquipmentMesh1P，3P 为 EquipmentMesh）进行刀刃轨迹扫掠
 	USkeletalMeshComponent* TraceMesh = GetVisibleEquipmentMesh();
-	if (bIsAttacking && TraceMesh && FragMelee)
+	if (bIsAttacking && TraceMesh)
 	{
 		if (LastTraceMesh != TraceMesh)
 		{
@@ -171,7 +169,7 @@ void AMelee::SetAttackCollisionEnabled(bool bIsEnabled)
 		// 攻击开始时记录当前可见刀网格体的第一帧插槽位置，防止从原点(0,0,0)发出射线
 		USkeletalMeshComponent* TraceMesh = GetVisibleEquipmentMesh();
 		LastTraceMesh = TraceMesh;
-		if (TraceMesh && FragMelee)
+		if (TraceMesh)
 		{
 			for (const FName& SocketName : FragMelee->TraceSockets)
 			{
@@ -187,7 +185,7 @@ void AMelee::ProcessMeleeHit(const FHitResult& HitResult, const FVector& TraceDi
 	UPrimitiveComponent* OtherComp = HitResult.GetComponent();
 
 	AHumanCharacter* InstigatorCharacter = Cast<AHumanCharacter>(GetOwner());
-	if (InstigatorCharacter && OtherActor && FragMelee && !HitEnemies.Contains(OtherActor))
+	if (InstigatorCharacter && OtherActor && !HitEnemies.Contains(OtherActor))
 	{
 		HitEnemies.Add(OtherActor);
 
@@ -224,7 +222,6 @@ void AMelee::ProcessMeleeHit(const FHitResult& HitResult, const FVector& TraceDi
 
 void AMelee::SpawnHitWallEffects(const FHitResult& HitResult, const FVector& TraceDirection)
 {
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 	if (AssetSubsystem && AssetSubsystem->EquipmentCommonAsset)
 	{
 		// 1. 生成墙壁刀痕贴花
@@ -310,11 +307,13 @@ void AMelee::DropBlood(UPrimitiveComponent* OverlappedComponent, AActor* OtherAc
 {
 	ABaseCharacter* OverlappedCharacter = Cast<ABaseCharacter>(OtherActor);
 
-	if (OverlappedCharacter == nullptr || OverlappedCharacter->BloodEffect == nullptr) return;
+	if (OverlappedCharacter == nullptr) return;
+
+	UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 
 	auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
-		OverlappedCharacter->BloodEffect,
+		CharacterCommonAsset->BloodEffect,
 		TraceHitResult.ImpactPoint,
 		TraceHitResult.ImpactNormal.Rotation()
 	);
@@ -326,7 +325,7 @@ void AMelee::DropBlood(UPrimitiveComponent* OverlappedComponent, AActor* OtherAc
 
 	auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
-		OverlappedCharacter->BloodSmokeEffect,
+		CharacterCommonAsset->BloodSmokeEffect,
 		TraceHitResult.ImpactPoint,
 		TraceHitResult.ImpactNormal.Rotation()
 	);

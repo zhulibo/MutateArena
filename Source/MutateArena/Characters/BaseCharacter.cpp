@@ -496,7 +496,7 @@ void ABaseCharacter::PossessedBy(AController* NewController)
 		// 赋予默认值Effect
 		FGameplayEffectContextHandle EffectContext = ASC->MakeEffectContext();
 		EffectContext.AddSourceObject(this);
-		FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(DefaultAttrEffect, GetCharacterLevel(), EffectContext);
+		FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(GetCharacterAsset()->DefaultAttrEffect, GetCharacterLevel(), EffectContext);
 		if (SpecHandle.IsValid())
 		{
 			ASC->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), ASC);
@@ -1065,7 +1065,7 @@ void ABaseCharacter::MulticastPlayOuchSound_Implementation(float DamageRate)
 
 void ABaseCharacter::LocalPlayOuchSound(float DamageRate)
 {
-	UGameplayStatics::PlaySoundAtLocation(this, OuchSound, GetActorLocation());
+	UGameplayStatics::PlaySoundAtLocation(this, GetCharacterAsset()->OuchSound, GetActorLocation());
 }
 
 void ABaseCharacter::PlayFootSound()
@@ -1318,6 +1318,7 @@ void ABaseCharacter::MulticastPlayRadioSound_Implementation(int32 RadioIndex)
 
 void ABaseCharacter::LocalPlayRadioSound(int32 RadioIndex)
 {
+	const TArray<UMetaSoundSource*>& RadioSounds = GetCharacterAsset()->RadioSounds;
 	if (RadioSounds.IsValidIndex(RadioIndex))
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, RadioSounds[RadioIndex], GetActorLocation());

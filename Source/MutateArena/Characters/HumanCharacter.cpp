@@ -65,6 +65,7 @@ void AHumanCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
+	DOREPLIFETIME_CONDITION(ThisClass, HumanName, COND_InitialOnly);
 	DOREPLIFETIME(ThisClass, bIsImmune);
 }
 
@@ -130,17 +131,30 @@ void AHumanCharacter::BeginPlay()
 	FaceMesh->bCastHiddenShadow = true;
 
 	Super::BeginPlay();
-	
-	if (!AssetSubsystem) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
-    
-	HumanAsset = AssetSubsystem->GetHumanAssetByName(HumanName);
-	check(HumanAsset);
+
+	GetHumanAsset();
 
 	if (HasAuthority())
 	{
 		OnTakeAnyDamage.AddUniqueDynamic(this, &ThisClass::HumanReceiveDamage);
 	}
+}
+
+const UHumanAsset* AHumanCharacter::GetHumanAsset()
+{
+	if (HumanAsset == nullptr)
+	{
+		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+		check(AssetSubsystem);
+		HumanAsset = AssetSubsystem->GetHumanAssetByName(HumanName);
+		check(HumanAsset);
+	}
+	return HumanAsset;
+}
+
+const UCharacterAsset* AHumanCharacter::GetCharacterAsset()
+{
+	return GetHumanAsset();
 }
 
 void AHumanCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -285,12 +299,11 @@ void AHumanCharacter::OnCombatStateTagChanged(FGameplayTag GameplayTag, int32 Ne
 
 void AHumanCharacter::UpdateMaxWalkSpeed()
 {
-	if (CombatComp && CombatComp->GetCurEquipment())
+	if (AEquipment* CurEquipment = CombatComp ? CombatComp->GetCurEquipment() : nullptr)
 	{
+		const UEquipmentAsset* EquipAsset = CurEquipment->GetEquipmentAsset();
 		const bool bAimingSlow = CombatComp->IsAimingMoveSlowActive();
-		float TempMaxWalkSpeed = GetMaxWalkSpeed() * (bAimingSlow
-			                                              ? CombatComp->GetCurEquipment()->EquipmentAsset->GetAimingWalkSpeedMul()
-			                                              : CombatComp->GetCurEquipment()->EquipmentAsset->GetWalkSpeedMul());
+		float TempMaxWalkSpeed = GetMaxWalkSpeed() * (bAimingSlow ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul());
 		GetCharacterMovement()->MaxWalkSpeed = TempMaxWalkSpeed;
 		GetCharacterMovement()->MaxWalkSpeedCrouched = TempMaxWalkSpeed * 0.5f;
 	}
@@ -606,7 +619,7 @@ void AHumanCharacter::SendSwapEquipmentEvent(EEquipmentSlot TargetEquipmentSlot)
 void AHumanCharacter::GiveOverlappingEquipment(AEquipment* Equipment)
 {
 	if (bIsDead || Equipment == nullptr || Equipment->GetOwner() || CombatComp == nullptr) return;
-	if (CombatComp->HasEquipmentInSlot(Equipment->EquipmentAsset->GetEquipmentSlot())) return;
+	if (CombatComp->HasEquipmentInSlot(Equipment->GetEquipmentAsset()->GetEquipmentSlot())) return;
 	
 	bCanSwitchLoadout = false;
 	CombatComp->GiveEquipment(Equipment);
@@ -621,10 +634,7 @@ void AHumanCharacter::GivePickupEquipment(APickupEquipment* PickupEquipment)
 	AEquipment* NewEquipment = PickupEquipment->Equipment;
 	if (NewEquipment == nullptr) return;
 
-	const UEquipmentAsset* EquipAsset = NewEquipment->EnsureEquipmentAsset();
-	if (EquipAsset == nullptr) return;
-
-	const EEquipmentSlot TargetSlot = EquipAsset->GetEquipmentSlot();
+	const EEquipmentSlot TargetSlot = NewEquipment->GetEquipmentAsset()->GetEquipmentSlot();
 	if (TargetSlot != EEquipmentSlot::Slot1 && TargetSlot != EEquipmentSlot::Slot2)
 	{
 		UE_LOG(LogTemp, Error, TEXT("PickupEquipment EquipmentSlot is not Slot1 or Slot2"));

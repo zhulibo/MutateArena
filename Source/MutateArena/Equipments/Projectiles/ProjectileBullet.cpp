@@ -13,6 +13,7 @@
 #include "Engine/GameInstance.h"
 #include "MutateArena/Equipments/Data/EquipmentAsset.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/Characters/Data/CharacterAsset.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "MutateArena/Maps/TeleportPortal.h"
 
@@ -271,41 +272,35 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 		}
 
 		FRotator HitRotation = ValidHit.ImpactNormal.Rotation();
-		// 血液飞溅特效
-		if (DamagedActor->BloodEffect)
-		{
-			auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-				GetWorld(),
-				DamagedActor->BloodEffect,
-				ValidHit.ImpactPoint,
-				FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
-			);
+		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+		UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 
-			if (BloodEffectComponent)
-			{
-				BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(FinalDamage));
-				BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), DamagedActor->BloodColor);
-			}
+		// 血液飞溅特效
+		auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+			GetWorld(),
+			CharacterCommonAsset->BloodEffect,
+			ValidHit.ImpactPoint,
+			FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
+		);
+		if (BloodEffectComponent)
+		{
+			BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(FinalDamage));
+			BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), DamagedActor->BloodColor);
 		}
 
 		// 血雾特效
-		if (DamagedActor->BloodSmokeEffect)
+		auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+			GetWorld(),
+			CharacterCommonAsset->BloodSmokeEffect,
+			ValidHit.ImpactPoint,
+			FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
+		);
+		if (BloodSmokeEffectComponent)
 		{
-			auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-				GetWorld(),
-				DamagedActor->BloodSmokeEffect,
-				ValidHit.ImpactPoint,
-				FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
-			);
-
-			if (BloodSmokeEffectComponent)
-			{
-				BloodSmokeEffectComponent->SetVariableLinearColor(TEXT("SmokeColor"), DamagedActor->BloodColor);
-			}
+			BloodSmokeEffectComponent->SetVariableLinearColor(TEXT("SmokeColor"), DamagedActor->BloodColor);
 		}
 
 		// 播放击中肉体音效
-		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 		if (AssetSubsystem && AssetSubsystem->EquipmentCommonAsset && AssetSubsystem->EquipmentCommonAsset->ImpactSound_Body)
 		{
 			UGameplayStatics::PlaySoundAtLocation(this, AssetSubsystem->EquipmentCommonAsset->ImpactSound_Body, GetActorLocation());

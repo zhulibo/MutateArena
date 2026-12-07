@@ -44,14 +44,26 @@ protected:
 	UPROPERTY(BlueprintReadOnly)
 	bool bIsCrouched;
 	UPROPERTY(BlueprintReadOnly)
-	float AimYaw;
+	float AimYaw = 0.f;
 	UPROPERTY(BlueprintReadOnly)
-	float AimPitch;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_01_Rotator;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_02_Rotator;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_03_Rotator;
+	float AimPitch = 0.f;
+
+	// 组件空间附加旋转（在突变体 ABP 中以 Add to Existing 叠加到对应骨骼）
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator Spine01Rotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator Spine02Rotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator Spine03Rotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator NeckRotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator HeadRotation = FRotator::ZeroRotator;
+	UPROPERTY(BlueprintReadOnly, Category = "Pitch")
+	FRotator ArmRotation = FRotator::ZeroRotator;
+
+private:
+	float CrouchPitchAlpha = 0.f;
+	float LadderSuppressAlpha = 0.f;
 	
 };

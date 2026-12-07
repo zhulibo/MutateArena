@@ -91,7 +91,6 @@ enum class EWeaponMechBone : uint8
 {
 	Barrel,
 	Trigger,
-	ChargingHandle,
 	Bolt,
 	Pump,
 	DustCover,

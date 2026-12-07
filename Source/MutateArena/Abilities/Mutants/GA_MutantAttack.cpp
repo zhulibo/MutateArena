@@ -69,11 +69,12 @@ void UGA_MutantAttack::PlayAttackMontage()
 	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
 	AMutantCharacter* MutantChar = Cast<AMutantCharacter>(CurrentActorInfo->AvatarActor.Get());
 
-	if (!ASC || !MutantChar || !MutantChar->MutantAsset)
+	if (!ASC || !MutantChar)
 	{
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
 		return;
 	}
+	const UMutantAsset* MutantAsset = MutantChar->GetMutantAsset();
 
 	// 每轮挥爪开始时重置状态标记（支持长按轻击无限循环）
 	bFirstSectionEnded = false;
@@ -91,10 +92,10 @@ void UGA_MutantAttack::PlayAttackMontage()
 	}
 
 	// 1. 播放 3P 攻击蒙太奇（若过渡期尚未配置 3P 蒙太奇，退回使用 1P 蒙太奇驱动技能生命周期）
-	UAnimMontage* Montage3P = bIsLightAttack ? MutantChar->MutantAsset->LightAttackMontage : MutantChar->MutantAsset->HeavyAttackMontage;
+	UAnimMontage* Montage3P = bIsLightAttack ? MutantAsset->LightAttackMontage : MutantAsset->HeavyAttackMontage;
 	if (!Montage3P)
 	{
-		Montage3P = bIsLightAttack ? MutantChar->MutantAsset->LightAttackMontage1P : MutantChar->MutantAsset->HeavyAttackMontage1P;
+		Montage3P = bIsLightAttack ? MutantAsset->LightAttackMontage1P : MutantAsset->HeavyAttackMontage1P;
 	}
 	if (!Montage3P)
 	{
@@ -112,7 +113,7 @@ void UGA_MutantAttack::PlayAttackMontage()
 	// 2. 当前视角目标同步播放 1P 手臂攻击蒙太奇
 	if (MutantChar->bIsCurrentViewTarget && MutantChar->Mesh1P)
 	{
-		UAnimMontage* Montage1P = bIsLightAttack ? MutantChar->MutantAsset->LightAttackMontage1P : MutantChar->MutantAsset->HeavyAttackMontage1P;
+		UAnimMontage* Montage1P = bIsLightAttack ? MutantAsset->LightAttackMontage1P : MutantAsset->HeavyAttackMontage1P;
 		if (Montage1P)
 		{
 			if (UAnimInstance* AnimInst1P = MutantChar->Mesh1P->GetAnimInstance())
@@ -225,9 +226,10 @@ void UGA_MutantAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const
 	if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(ActorInfo->AvatarActor.Get()))
 	{
 		// 仅在动画未自然播完就被中途打断（如点按轻击第一段结束收手）时，停止残留的 1P 攻击蒙太奇
-		if (!bMontageCompleted && MutantChar->Mesh1P && MutantChar->MutantAsset)
+		if (!bMontageCompleted && MutantChar->Mesh1P)
 		{
-			UAnimMontage* Montage1P = bIsLightAttack ? MutantChar->MutantAsset->LightAttackMontage1P : MutantChar->MutantAsset->HeavyAttackMontage1P;
+			const UMutantAsset* MutantAsset = MutantChar->GetMutantAsset();
+			UAnimMontage* Montage1P = bIsLightAttack ? MutantAsset->LightAttackMontage1P : MutantAsset->HeavyAttackMontage1P;
 			if (UAnimInstance* AnimInst1P = MutantChar->Mesh1P->GetAnimInstance())
 			{
 				if (Montage1P && AnimInst1P->Montage_IsPlaying(Montage1P))

@@ -85,12 +85,7 @@ void AEquipment::BeginPlay()
 		}
 	}
 	
-	// 初始赋值 EquipmentAsset 并强制校验有效
-	if (!AssetSubsystem) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
-	
-	EquipmentAsset = AssetSubsystem->GetEquipmentAssetByName(EquipmentName);
-	check(EquipmentAsset); // 强制判空，后续不再校验是否为空
+	GetEquipmentAsset();
 
 	// 应用皮肤材质覆盖
 	for (int32 i = 0; i < EquipmentAsset->OverrideMaterials.Num(); ++i)
@@ -399,18 +394,14 @@ void AEquipment::SetOwnerTeam()
 	}
 }
 
-const UEquipmentAsset* AEquipment::EnsureEquipmentAsset()
+const UEquipmentAsset* AEquipment::GetEquipmentAsset()
 {
-	if (!EquipmentAsset && EquipmentName != EEquipmentName::None)
+	if (EquipmentAsset == nullptr)
 	{
-		if (UGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr)
-		{
-			if (!AssetSubsystem) AssetSubsystem = GameInstance->GetSubsystem<UAssetSubsystem>();
-			if (AssetSubsystem)
-			{
-				EquipmentAsset = AssetSubsystem->GetEquipmentAssetByName(EquipmentName);
-			}
-		}
+		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+		check(AssetSubsystem);
+		EquipmentAsset = AssetSubsystem->GetEquipmentAssetByName(EquipmentName);
+		check(EquipmentAsset);
 	}
 	return EquipmentAsset;
 }
@@ -424,10 +415,7 @@ void AEquipment::GiveAbilities(UAbilitySystemComponent* ASC)
 {
 	if (!ASC || !HasAuthority()) return;
 
-	const UEquipmentAsset* Asset = EnsureEquipmentAsset();
-	if (!Asset) return;
-
-	for (const TSoftClassPtr<UGameplayAbility>& AbilitySoftClass : Asset->GetGrantedAbilities())
+	for (const TSoftClassPtr<UGameplayAbility>& AbilitySoftClass : GetEquipmentAsset()->GetGrantedAbilities())
 	{
 		if (TSubclassOf<UGameplayAbility> AbilityClass = UDataAssetManager::Get().GetSubclass(AbilitySoftClass))
 		{

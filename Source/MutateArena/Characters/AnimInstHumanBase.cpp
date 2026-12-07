@@ -139,7 +139,7 @@ void UAnimInstHumanBase::NativeUpdateAnimation(float DeltaSeconds)
 		PrevEquipment = CurEquipment;
 	}
 
-	bHasEquipment = (CurEquipment != nullptr && CurEquipment->EquipmentAsset != nullptr);
+	bHasEquipment = (CurEquipment != nullptr);
 	bHasWeapon = (CurWeapon != nullptr && CurWeapon->FragWeapon != nullptr);
 	bIsPlayingActionMontage = IsAnyMontagePlaying();
 	bRawIsAiming = bHasWeapon && CombatComp->bIsAiming;
@@ -155,7 +155,7 @@ void UAnimInstHumanBase::NativeUpdateAnimation(float DeltaSeconds)
 
 	if (bHasEquipment)
 	{
-		const UEquipmentAsset* EquipAsset = CurEquipment->EquipmentAsset;
+		const UEquipmentAsset* EquipAsset = CurEquipment->GetEquipmentAsset();
 		const bool bEffectiveAiming = bRawIsAiming && !bIsPlayingActionMontage;
 		WalkPlayRate = HumanChar->GetMaxWalkSpeed() / FMath::Max(1.f, HumanChar->Level1MaxWalkSpeed);
 		WalkPlayRate *= bEffectiveAiming ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul();

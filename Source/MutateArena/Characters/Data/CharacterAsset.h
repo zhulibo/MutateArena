@@ -56,6 +56,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Hurt")
 	UMaterialInterface* MI_Hurt;
 
+	// 血液（所有角色共用，颜色由 ABaseCharacter::BloodColor 运行时传入）
+	UPROPERTY(EditAnywhere, Category = "Blood")
+	class UNiagaraSystem* BloodEffect;
+	UPROPERTY(EditAnywhere, Category = "Blood")
+	UNiagaraSystem* BloodSmokeEffect;
+
 	// 闪光弹
 	UPROPERTY(EditAnywhere, Category = "Flashbang")
 	UTextureRenderTarget2D* RT_Flashbang;
@@ -89,8 +95,8 @@ public:
 
 };
 
-UCLASS()
-class MUTATEARENA_API UHumanAsset : public UPrimaryDataAsset
+UCLASS(Abstract)
+class MUTATEARENA_API UCharacterAsset : public UPrimaryDataAsset
 {
 	GENERATED_BODY()
 
@@ -99,13 +105,34 @@ public:
 	FText ShowName;
 
 	UPROPERTY(EditAnywhere)
-	EHumanName CharacterName = EHumanName::None;
-    
-	UPROPERTY(EditAnywhere)
 	TSoftObjectPtr<UTexture2D> ShowImg;
-    
+
 	UPROPERTY(EditAnywhere)
 	TSoftObjectPtr<UTexture2D> ShowImgFullBody;
+
+	UPROPERTY(EditAnywhere)
+	TSubclassOf<UGameplayEffect> DefaultAttrEffect;
+
+	// 跌落受伤语音
+	UPROPERTY(EditAnywhere)
+	class UMetaSoundSource* OuchSound;
+
+	// 无线电语音，索引与 UCommonAsset::RadioTexts 对应
+	// https://aistudio.google.com/generate-speech 提示语：我在制作一款射击游戏，我需要生成游戏中的无线电语音，类似于cs中的无线电
+	// 文本：Storm the front / Good job / Affirmative / Enemy spotted / Keep front line team / Stick together team / Negative / Follow me
+	// 嗓音：Solider 萨达奇比亚 Tank 土卫二 Ghost 带领
+	UPROPERTY(EditAnywhere)
+	TArray<UMetaSoundSource*> RadioSounds;
+};
+
+UCLASS()
+class MUTATEARENA_API UHumanAsset : public UCharacterAsset
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere)
+	EHumanName CharacterName = EHumanName::None;
 
 	UPROPERTY(EditAnywhere)
 	TSoftClassPtr<AHumanCharacter> CharacterClass;
@@ -132,22 +159,13 @@ public:
 };
 
 UCLASS()
-class MUTATEARENA_API UMutantAsset : public UPrimaryDataAsset
+class MUTATEARENA_API UMutantAsset : public UCharacterAsset
 {
 	GENERATED_BODY()
 
 public:
 	UPROPERTY(EditAnywhere)
-	FText ShowName;
-
-	UPROPERTY(EditAnywhere)
 	EMutantName CharacterName = EMutantName::None;
-
-	UPROPERTY(EditAnywhere)
-	TSoftObjectPtr<UTexture2D> ShowImg;
-
-	UPROPERTY(EditAnywhere)
-	TSoftObjectPtr<UTexture2D> ShowImgFullBody;
 
 	UPROPERTY(EditAnywhere)
 	TSoftClassPtr<class AMutantCharacter> CharacterClass;

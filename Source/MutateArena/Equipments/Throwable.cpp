@@ -26,9 +26,6 @@ AThrowable::AThrowable()
 void AThrowable::BeginPlay()
 {
 	Super::BeginPlay();
-	
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
 
 	FragThrowable = EquipmentAsset->FindFragmentByClass<UFragThrowable>();
 	check(FragThrowable); // 强制判空，后续不再校验是否为空

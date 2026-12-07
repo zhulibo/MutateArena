@@ -95,18 +95,18 @@ void UAnimInstEquipment::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 		}
 	}
 
-	static_assert(MechBoneCount == 7, "Update bone channel pointer tables when EWeaponMechBone changes.");
+	static_assert(MechBoneCount == 6, "Update bone channel pointer tables when EWeaponMechBone changes.");
 	FVector* PartLocations[MechBoneCount] = {
-		&BarrelLocation, &TriggerLocation, &ChargingHandleLocation,
-		&BoltLocation, &PumpLocation, &DustCoverLocation, &SlideLocation
+		&BarrelLocation, &TriggerLocation, &BoltLocation,
+		&PumpLocation, &DustCoverLocation, &SlideLocation
 	};
 	FRotator* PartRotations[MechBoneCount] = {
-		&BarrelRotation, &TriggerRotation, &ChargingHandleRotation,
-		&BoltRotation, &PumpRotation, &DustCoverRotation, &SlideRotation
+		&BarrelRotation, &TriggerRotation, &BoltRotation,
+		&PumpRotation, &DustCoverRotation, &SlideRotation
 	};
 	float* PartAlphas[MechBoneCount] = {
-		&BarrelAlpha, &TriggerAlpha, &ChargingHandleAlpha,
-		&BoltAlpha, &PumpAlpha, &DustCoverAlpha, &SlideAlpha
+		&BarrelAlpha, &TriggerAlpha, &BoltAlpha,
+		&PumpAlpha, &DustCoverAlpha, &SlideAlpha
 	};
 
 	for (int32 i = 0; i < MechBoneCount; ++i)

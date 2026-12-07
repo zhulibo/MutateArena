@@ -39,7 +39,7 @@ protected:
 	UPROPERTY(BlueprintReadOnly)
 	bool bIsAiming = false;
 
-	// 7 组标准机械骨骼的程序化开火往复驱动参数（Alpha 为 0 时由 AnimGraph 节点直接短路跳过）
+	// 6 组标准机械骨骼的程序化开火往复驱动参数（Alpha 为 0 时由 AnimGraph 节点直接短路跳过）
 	UPROPERTY(BlueprintReadOnly)
 	FVector BarrelLocation = FVector::ZeroVector;
 	UPROPERTY(BlueprintReadOnly)
@@ -53,13 +53,6 @@ protected:
 	FRotator TriggerRotation = FRotator::ZeroRotator;
 	UPROPERTY(BlueprintReadOnly)
 	float TriggerAlpha = 0.f;
-
-	UPROPERTY(BlueprintReadOnly)
-	FVector ChargingHandleLocation = FVector::ZeroVector;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator ChargingHandleRotation = FRotator::ZeroRotator;
-	UPROPERTY(BlueprintReadOnly)
-	float ChargingHandleAlpha = 0.f;
 
 	UPROPERTY(BlueprintReadOnly)
 	FVector BoltLocation = FVector::ZeroVector;
@@ -97,5 +90,5 @@ private:
 	float MontageSuppressAlpha = 1.f;
 
 	// 各骨骼通道往复运动计时器（>= 0 表示运动中，-1 表示静止）
-	float ElapsedTime[MechBoneCount] = { -1.f, -1.f, -1.f, -1.f, -1.f, -1.f, -1.f };
+	float ElapsedTime[MechBoneCount] = { -1.f, -1.f, -1.f, -1.f, -1.f, -1.f };
 };

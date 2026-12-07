@@ -47,11 +47,5 @@ protected:
 	float AimYaw;
 	UPROPERTY(BlueprintReadOnly)
 	float AimPitch;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_01_Rotator;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_02_Rotator;
-	UPROPERTY(BlueprintReadOnly)
-	FRotator Spine_03_Rotator;
 	
 };

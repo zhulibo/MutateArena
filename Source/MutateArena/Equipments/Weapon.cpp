@@ -30,9 +30,6 @@ AWeapon::AWeapon()
 void AWeapon::BeginPlay()
 {
 	Super::BeginPlay();
-	
-	if (!AssetSubsystem) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	check(AssetSubsystem);
 
 	FragWeapon = EquipmentAsset->FindFragmentByClass<UFragWeapon>();
 	check(FragWeapon); // 强制判空，后续不再校验是否为空
@@ -41,7 +38,7 @@ void AWeapon::BeginPlay()
 	CarriedAmmo = FragWeapon->MaxCarriedAmmo;
 
 	// 提前同步预生成 20 个弹壳入池，且将该类弹壳的同屏硬上限锁死在 50 个
-	if (FragWeapon && FragWeapon->ShellClass)
+	if (FragWeapon->ShellClass)
 	{
 		if (UObjectPoolSubsystem* PoolSubsystem = GetWorld()->GetSubsystem<UObjectPoolSubsystem>())
 		{
@@ -157,13 +154,13 @@ void AWeapon::Fire(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed
 
 bool AWeapon::HasBoltAction() const
 {
-	return FragWeapon && (FragWeapon->BoltActionMontage1P_C || FragWeapon->BoltActionMontage1P_E
-		|| FragWeapon->BoltActionMontage_C || FragWeapon->BoltActionMontage_E);
+	return FragWeapon->BoltActionMontage1P_C || FragWeapon->BoltActionMontage1P_E
+		|| FragWeapon->BoltActionMontage_C || FragWeapon->BoltActionMontage_E;
 }
 
 void AWeapon::TriggerShellEject()
 {
-	if (!FragWeapon || !FragWeapon->ShellClass) return;
+	if (!FragWeapon->ShellClass) return;
 
 	GetWorldTimerManager().ClearTimer(DelayedShellEjectTimerHandle);
 
@@ -216,7 +213,7 @@ void AWeapon::TriggerBoltAction()
 
 void AWeapon::PlayBoltActionMontage()
 {
-	if (EquipmentState != EEquipmentState::Equipped || !FragWeapon) return;
+	if (EquipmentState != EEquipmentState::Equipped) return;
 
 	AHumanCharacter* HumanChar = Cast<AHumanCharacter>(GetOwner());
 	if (!HumanChar) return;
@@ -263,7 +260,7 @@ void AWeapon::CancelDelayedFireActions(bool bImmediate)
 void AWeapon::CancelBoltAction()
 {
 	GetWorldTimerManager().ClearTimer(DelayedBoltActionTimerHandle);
-	if (!FragWeapon) return;
+	if (!FragWeapon) return; // 客户端 OnRep_EquipmentState / SetState 可能早于 BeginPlay 执行
 
 	// Montage_Stop 传入具体蒙太奇指针时仅停止该拉栓蒙太奇，不会误停换弹或切入动画
 	if (UAnimInstEquipment* EquipAnimInst = GetEquipmentAnimInst(); EquipAnimInst && FragWeapon->BoltActionMontage_E)
@@ -298,7 +295,7 @@ void AWeapon::CancelBoltAction()
 void AWeapon::EjectShell()
 {
 	USkeletalMeshComponent* WeaponMesh = GetVisibleEquipmentMesh();
-	if (!FragWeapon || !FragWeapon->ShellClass || !WeaponMesh)
+	if (!FragWeapon->ShellClass || !WeaponMesh)
 	{
 		return;
 	}

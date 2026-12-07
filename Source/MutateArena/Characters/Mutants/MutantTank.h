@@ -12,9 +12,6 @@ class MUTATEARENA_API AMutantTank : public AMutantCharacter
 public:
 	AMutantTank(const FObjectInitializer& ObjectInitializer);
 
-	UPROPERTY(EditAnywhere)
-	UMaterialInterface* MI_Overlay_Skill;
-
 	virtual void BeginPlay() override;
 
 	virtual void LightAttackButtonPressed(const FInputActionValue& Value) override;

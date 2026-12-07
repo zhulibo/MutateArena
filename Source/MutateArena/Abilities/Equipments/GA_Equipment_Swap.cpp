@@ -47,11 +47,12 @@ void UGA_Equipment_Swap::ActivateAbility(const FGameplayAbilitySpecHandle Handle
 	const EEquipmentSlot TargetEquipmentSlot = static_cast<EEquipmentSlot>(TriggerEventData->EventMagnitude);
 	AEquipment* TargetEquipment = CombatComp->GetEquipmentBySlot(TargetEquipmentSlot);
 
-	if (!TargetEquipment || !TargetEquipment->EnsureEquipmentAsset())
+	if (!TargetEquipment)
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}
+	const UEquipmentAsset* TargetEquipAsset = TargetEquipment->GetEquipmentAsset();
 
 	// 如果要切的目标就是当前手里的武器槽位，直接结束
 	if (CombatComp->CurEquipmentSlot == TargetEquipmentSlot)
@@ -75,16 +76,13 @@ void UGA_Equipment_Swap::ActivateAbility(const FGameplayAbilitySpecHandle Handle
 		{
 			if (UAnimInstance* AnimInst1P = HumanChar->Mesh1P ? HumanChar->Mesh1P->GetAnimInstance() : nullptr)
 			{
-				if (OldEquipment->EquipmentAsset)
+				if (UAnimMontage* OldEquipMontage_C = OldEquipment->GetEquipmentAsset()->GetEquipMontage1P_C())
 				{
-					if (UAnimMontage* OldEquipMontage_C = OldEquipment->EquipmentAsset->GetEquipMontage1P_C())
+					if (FAnimMontageInstance* OldMontageInst = AnimInst1P->GetActiveInstanceForMontage(OldEquipMontage_C))
 					{
-						if (FAnimMontageInstance* OldMontageInst = AnimInst1P->GetActiveInstanceForMontage(OldEquipMontage_C))
-						{
-							OldMontageInst->OnMontageEnded.Unbind();
-						}
-						AnimInst1P->Montage_Stop(0.f, OldEquipMontage_C);
+						OldMontageInst->OnMontageEnded.Unbind();
 					}
+					AnimInst1P->Montage_Stop(0.f, OldEquipMontage_C);
 				}
 			}
 
@@ -99,7 +97,7 @@ void UGA_Equipment_Swap::ActivateAbility(const FGameplayAbilitySpecHandle Handle
 	CombatComp->InstantSwap(TargetEquipmentSlot);
 
 	// 播放1P切入动画
-	UAnimMontage* EquipMontage_C = TargetEquipment->EquipmentAsset->GetEquipMontage1P_C();
+	UAnimMontage* EquipMontage_C = TargetEquipAsset->GetEquipMontage1P_C();
 	if (!EquipMontage_C)
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
@@ -145,7 +143,7 @@ void UGA_Equipment_Swap::ActivateAbility(const FGameplayAbilitySpecHandle Handle
 		// 在1P武器网格体（EquipmentMesh1P）上播放装备切入动画
 		if (UAnimInstEquipment* EquipAnimInst1P = TargetEquipment->GetEquipmentAnimInst1P())
 		{
-			if (UAnimMontage* EquipMontage_E = TargetEquipment->EquipmentAsset->GetEquipMontage1P_E())
+			if (UAnimMontage* EquipMontage_E = TargetEquipAsset->GetEquipMontage1P_E())
 			{
 				EquipAnimInst1P->Montage_Stop(0.f);
 				EquipAnimInst1P->Montage_Play(EquipMontage_E, 1.0f);
@@ -174,7 +172,7 @@ void UGA_Equipment_Swap::OnEquipMontageEnded(UAnimMontage* Montage, bool bInterr
 	// 严格校验：只有当前手持武器的切入蒙太奇结束时，才结束当前 Ability（防止旧蒙太奇延迟触发回调误杀新切枪）
 	if (AEquipment* CurEquipment = GetCurEquipment())
 	{
-		if (CurEquipment->EquipmentAsset && CurEquipment->EquipmentAsset->GetEquipMontage1P_C() == Montage)
+		if (CurEquipment->GetEquipmentAsset()->GetEquipMontage1P_C() == Montage)
 		{
 			EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, bInterrupted);
 		}
@@ -191,27 +189,25 @@ void UGA_Equipment_Swap::EndAbility(const FGameplayAbilitySpecHandle Handle, con
 {
 	if (AEquipment* CurEquipment = GetCurEquipment())
 	{
-		if (CurEquipment->EquipmentAsset)
+		const UEquipmentAsset* EquipAsset = CurEquipment->GetEquipmentAsset();
+		if (UAnimMontage* EquipMontage_C = EquipAsset->GetEquipMontage1P_C())
 		{
-			if (UAnimMontage* EquipMontage_C = CurEquipment->EquipmentAsset->GetEquipMontage1P_C())
+			if (AHumanCharacter* HumanChar = GetHumanCharacter())
 			{
-				if (AHumanCharacter* HumanChar = GetHumanCharacter())
+				if (UAnimInstance* AnimInst1P = HumanChar->Mesh1P ? HumanChar->Mesh1P->GetAnimInstance() : nullptr)
 				{
-					if (UAnimInstance* AnimInst1P = HumanChar->Mesh1P ? HumanChar->Mesh1P->GetAnimInstance() : nullptr)
+					// 只有当前确实在播放该切入蒙太奇时才解绑与停止（避免前置检查失败提前退出时误停旧武器的其他动画）
+					if (FAnimMontageInstance* MontageInstance = AnimInst1P->GetActiveInstanceForMontage(EquipMontage_C))
 					{
-						// 只有当前确实在播放该切入蒙太奇时才解绑与停止（避免前置检查失败提前退出时误停旧武器的其他动画）
-						if (FAnimMontageInstance* MontageInstance = AnimInst1P->GetActiveInstanceForMontage(EquipMontage_C))
+						MontageInstance->OnMontageEnded.Unbind();
+
+						if (bWasCancelled)
 						{
-							MontageInstance->OnMontageEnded.Unbind();
+							AnimInst1P->Montage_Stop(0.f, EquipMontage_C);
 
-							if (bWasCancelled)
+							if (UAnimInstEquipment* EquipAnimInst1P = CurEquipment->GetEquipmentAnimInst1P())
 							{
-								AnimInst1P->Montage_Stop(0.f, EquipMontage_C);
-
-								if (UAnimInstEquipment* EquipAnimInst1P = CurEquipment->GetEquipmentAnimInst1P())
-								{
-									EquipAnimInst1P->Montage_Stop(0.f, CurEquipment->EquipmentAsset->GetEquipMontage1P_E());
-								}
+								EquipAnimInst1P->Montage_Stop(0.f, EquipAsset->GetEquipMontage1P_E());
 							}
 						}
 					}

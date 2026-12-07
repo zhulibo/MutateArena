@@ -53,12 +53,15 @@ public:
 	UPROPERTY(VisibleAnywhere)
 	class UCrosshairComponent* CrosshairComp;
 	
-	UPROPERTY()
+	// 值由 ABaseMode::SpawnHumanCharacter 延迟生成时传入
+	UPROPERTY(Replicated)
 	EHumanName HumanName;
-	UPROPERTY(Transient)
-	TObjectPtr<const UHumanAsset> HumanAsset = nullptr;
+	const UHumanAsset* GetHumanAsset();
+	virtual const UCharacterAsset* GetCharacterAsset() override;
 
 protected:
+	UPROPERTY(Transient)
+	TObjectPtr<const UHumanAsset> HumanAsset = nullptr;
 	virtual void SetFirstPersonViewMode(bool bFirstPerson) override;
 	virtual void OnLookInput(float YawInput, float PitchInput) override;
 	virtual void InitAbilityActorInfo() override;
