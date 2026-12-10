@@ -4,7 +4,9 @@
 #include "MutateArena/Characters/MutantCharacter.h"
 #include "MutantTerminator.generated.h"
 
-UCLASS()
+class UGameplayEffect;
+
+UCLASS(Abstract)
 class MUTATEARENA_API AMutantTerminator : public AMutantCharacter
 {
 	GENERATED_BODY()

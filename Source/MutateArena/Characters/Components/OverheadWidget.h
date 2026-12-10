@@ -54,6 +54,13 @@ protected:
 	bool bNeedUpdate = true;
 	void MakeDirty();
 	float TraceDistance = 3000.f;
+	// 距离缩放区间（cm）：小于起点保持原大小，大于等于终点缩放到 MinDistanceScale
+	UPROPERTY(EditAnywhere)
+	float ScaleStartDistance = 1500.f;
+	UPROPERTY(EditAnywhere)
+	float ScaleEndDistance = 2500.f;
+	UPROPERTY(EditAnywhere)
+	float MinDistanceScale = 0.8f;
 	void InitOverheadWidget();
 	FTimerHandle TraceTimerHandle;
 	void TraceOverheadWidget();

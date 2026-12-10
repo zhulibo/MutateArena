@@ -4,7 +4,7 @@
 #include "MutateArena/Characters/MutantCharacter.h"
 #include "MutantTank.generated.h"
 
-UCLASS()
+UCLASS(Abstract)
 class MUTATEARENA_API AMutantTank : public AMutantCharacter
 {
 	GENERATED_BODY()

@@ -105,6 +105,8 @@ ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer)
 	OverheadWidget->SetupAttachment(GetCapsuleComponent());
 	OverheadWidget->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight + OverheadWidgetZOffset));
 	OverheadWidget->SetDrawSize(FVector2D(120.f, 28.f));
+	// 底部居中对齐锚点，Y>1 在屏幕空间固定向上留白，避免近处透视飘高、远处挡头
+	OverheadWidget->SetPivot(FVector2D(0.5f, 1.3f));
 
 	InteractorComp = CreateDefaultSubobject<UInteractorComponent>(TEXT("InteractorComponent"));
 
@@ -586,6 +588,12 @@ void ABaseCharacter::OnASCInit()
 		ASC->GetGameplayAttributeValueChangeDelegate(AttributeSetBase->GetMaxWalkSpeedAttribute()).AddUObject(this, &ThisClass::OnMaxWalkSpeedChanged);
 
 		ASC->RegisterGameplayTagEvent(TAG_STATE_DNA_EnhancedVision, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &ThisClass::OnEnhancedVisionTagChanged);
+
+		// 若属性已就绪（如客机 PlayerState 先同步到达，或重生时移速未变不再触发回调），主动同步一次移速
+		if (AttributeSetBase && AttributeSetBase->MaxWalkSpeed.GetBaseValue() > 0.f)
+		{
+			UpdateMaxWalkSpeed();
+		}
 	}
 
 	if (IsLocallyControlled())
@@ -882,13 +890,24 @@ void ABaseCharacter::OnJumpZVelocityChanged(const FOnAttributeChangeData& Data)
 
 void ABaseCharacter::OnMaxWalkSpeedChanged(const FOnAttributeChangeData& Data)
 {
-	if (GetCharacterLevel() == 1)
+	UpdateMaxWalkSpeed();
+}
+
+void ABaseCharacter::UpdateMaxWalkSpeed()
+{
+	// 取 BaseValue 记录 1 级标准移速，避免震撼弹等临时减速 GE 污染动画播放速率参考值
+	if (GetCharacterLevel() == 1.f && AttributeSetBase)
 	{
-		Level1MaxWalkSpeed = Data.NewValue;
+		const float BaseSpeed = AttributeSetBase->MaxWalkSpeed.GetBaseValue();
+		if (BaseSpeed > 0.f)
+		{
+			Level1MaxWalkSpeed = BaseSpeed;
+		}
 	}
 
-	GetCharacterMovement()->MaxWalkSpeed = Data.NewValue;
-	GetCharacterMovement()->MaxWalkSpeedCrouched = Data.NewValue * 0.5f;
+	const float TempMaxWalkSpeed = GetMaxWalkSpeed();
+	GetCharacterMovement()->MaxWalkSpeed = TempMaxWalkSpeed;
+	GetCharacterMovement()->MaxWalkSpeedCrouched = TempMaxWalkSpeed * 0.5f;
 }
 
 void ABaseCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)

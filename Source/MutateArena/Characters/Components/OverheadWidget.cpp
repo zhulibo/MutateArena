@@ -33,6 +33,8 @@ void UOverheadWidget::NativeConstruct()
 
 	HealthBarMID = HealthBar->GetDynamicMaterial();
 	HealthBarLineMID = HealthBarLine->GetDynamicMaterial();
+	// 以底边中点为缩放轴心，远处缩小时底部仍紧贴头顶
+	SetRenderTransformPivot(FVector2D(0.5f, 1.f));
 
 	// 定时判断是否显示OverheadWidget。加入随机初始延迟，防止全场玩家在同一帧进行射线检测造成卡顿
 	GetWorld()->GetTimerManager().SetTimer(TraceTimerHandle, this, &ThisClass::TraceOverheadWidget, .1f, true, FMath::RandRange(0.f, .1f));
@@ -154,7 +156,8 @@ void UOverheadWidget::TraceOverheadWidget()
 	FVector End = BaseCharacter->Camera->GetComponentLocation();
 
 	// 距离检测
-	if (FVector::DistSquared(Start, End) > TraceDistance * TraceDistance)
+	float DistSquared = FVector::DistSquared(Start, End);
+	if (DistSquared > TraceDistance * TraceDistance)
 	{
 		SetVisibility(ESlateVisibility::Hidden);
 		return;
@@ -186,6 +189,14 @@ void UOverheadWidget::TraceOverheadWidget()
 	}
 
 	SetVisibility(ESlateVisibility::HitTestInvisible);
+
+	// 距离越远适当缩小，避免远处 UI 显得过大
+	float Scale = FMath::GetMappedRangeValueClamped(
+		FVector2D(ScaleStartDistance, ScaleEndDistance),
+		FVector2D(1.f, MinDistanceScale),
+		FMath::Sqrt(DistSquared)
+	);
+	SetRenderScale(FVector2D(Scale, Scale));
 
 	// 控制血条是否显示
 	FVector CameraForward = LocalBaseController->PlayerCameraManager->GetCameraRotation().Vector();

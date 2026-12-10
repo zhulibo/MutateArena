@@ -182,11 +182,6 @@ void AMutantCharacter::OnASCInit()
 		ASC->GetGameplayAttributeValueChangeDelegate(
 			AttributeSetBase->GetCharacterLevelAttribute()).AddUObject(this, &ThisClass::OnLocalCharacterLevelChanged);
 	}
-
-	if (ASC && AttributeSetBase)
-	{
-		ASC->GetGameplayAttributeValueChangeDelegate(AttributeSetBase->GetMaxWalkSpeedAttribute()).AddUObject(this, &ThisClass::OnMaxWalkSpeedChanged);
-	}
 }
 
 // 更新skill UI

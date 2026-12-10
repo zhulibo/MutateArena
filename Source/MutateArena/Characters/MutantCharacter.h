@@ -11,7 +11,7 @@ class UMutantAsset;
 enum class EMutantName : uint8;
 enum class ESpawnMutantReason : uint8;
 
-UCLASS()
+UCLASS(Abstract)
 class MUTATEARENA_API AMutantCharacter : public ABaseCharacter, public IInteractable
 {
 	GENERATED_BODY()

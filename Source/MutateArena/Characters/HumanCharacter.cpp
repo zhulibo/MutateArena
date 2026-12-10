@@ -299,13 +299,15 @@ void AHumanCharacter::OnCombatStateTagChanged(FGameplayTag GameplayTag, int32 Ne
 
 void AHumanCharacter::UpdateMaxWalkSpeed()
 {
+	Super::UpdateMaxWalkSpeed();
+
 	if (AEquipment* CurEquipment = CombatComp ? CombatComp->GetCurEquipment() : nullptr)
 	{
 		const UEquipmentAsset* EquipAsset = CurEquipment->GetEquipmentAsset();
 		const bool bAimingSlow = CombatComp->IsAimingMoveSlowActive();
-		float TempMaxWalkSpeed = GetMaxWalkSpeed() * (bAimingSlow ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul());
-		GetCharacterMovement()->MaxWalkSpeed = TempMaxWalkSpeed;
-		GetCharacterMovement()->MaxWalkSpeedCrouched = TempMaxWalkSpeed * 0.5f;
+		const float Mul = bAimingSlow ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul();
+		GetCharacterMovement()->MaxWalkSpeed *= Mul;
+		GetCharacterMovement()->MaxWalkSpeedCrouched *= Mul;
 	}
 }
 

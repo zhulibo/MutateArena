@@ -11,7 +11,7 @@ class UHumanAsset;
 enum class EEquipmentName : uint8;
 enum class EEquipmentSlot : uint8;
 
-UCLASS()
+UCLASS(Abstract)
 class MUTATEARENA_API AHumanCharacter : public ABaseCharacter, public IInteractable
 {
 	GENERATED_BODY()
@@ -68,7 +68,7 @@ protected:
 	virtual void OnASCInit() override;
 public:
 	void OnCombatStateTagChanged(FGameplayTag GameplayTag, int32 NewCount);
-	void UpdateMaxWalkSpeed();
+	virtual void UpdateMaxWalkSpeed() override;
 	
 protected:
 	// 记录玩家物理按住瞄准键的输入意图，支持换弹/切枪期间预按右键并在动作结束时自动开镜
