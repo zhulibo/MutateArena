@@ -89,6 +89,8 @@ public:
 	void GiveOverlappingEquipment(class AEquipment* Equipment);
 	void GivePickupEquipment(class APickupEquipment* PickupEquipment);
 
+	// 标记初始背包是否已生成完毕，防止出生点有掉落武器时在 FinishSpawning 阶段误捡并锁死 bCanSwitchLoadout
+	bool bHasInitLoadout = false;
 	UPROPERTY()
 	bool bCanSwitchLoadout = true;
 	void TrySwitchLoadout();

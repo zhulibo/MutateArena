@@ -275,29 +275,17 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 		UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 
-		// 血液飞溅特效
+		// 血液特效
 		auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 			GetWorld(),
 			CharacterCommonAsset->BloodEffect,
 			ValidHit.ImpactPoint,
-			FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
+			HitRotation
 		);
 		if (BloodEffectComponent)
 		{
 			BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(FinalDamage));
 			BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), DamagedActor->BloodColor);
-		}
-
-		// 血雾特效
-		auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-			GetWorld(),
-			CharacterCommonAsset->BloodSmokeEffect,
-			ValidHit.ImpactPoint,
-			FRotator(-HitRotation.Pitch, HitRotation.Yaw + 180.f, HitRotation.Roll)
-		);
-		if (BloodSmokeEffectComponent)
-		{
-			BloodSmokeEffectComponent->SetVariableLinearColor(TEXT("SmokeColor"), DamagedActor->BloodColor);
 		}
 
 		// 播放击中肉体音效

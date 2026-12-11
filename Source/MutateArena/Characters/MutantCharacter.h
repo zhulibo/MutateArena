@@ -39,7 +39,6 @@ public:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PossessedBy(AController* NewController) override;
-	virtual void Destroyed() override;
 
 protected:
 	UPROPERTY(Transient)

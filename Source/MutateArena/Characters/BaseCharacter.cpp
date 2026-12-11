@@ -8,6 +8,7 @@
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
 #include "Kismet/GameplayStatics.h"
+#include "Engine/DamageEvents.h"
 #include "MetaSoundSource.h"
 #include "CommonInputSubsystem.h"
 #include "TimerManager.h"
@@ -164,6 +165,8 @@ void ABaseCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ThisClass, bIsDead);
+	DOREPLIFETIME(ThisClass, DeathHitDirection);
+	DOREPLIFETIME(ThisClass, DeathHitLocation);
 }
 
 void ABaseCharacter::PostInitializeComponents()
@@ -290,7 +293,7 @@ void ABaseCharacter::Tick(float DeltaSeconds)
 
 void ABaseCharacter::PollInit_PlayerStateTeam()
 {
-	if (!bIsPlayerStateTeamReady)
+	if (!bIsPlayerStateTeamReady && !bIsDead)
 	{
 		// 设置碰撞
 		if (BasePlayerState == nullptr) BasePlayerState = GetPlayerState<ABasePlayerState>();
@@ -491,6 +494,12 @@ void ABaseCharacter::PossessedBy(AController* NewController)
 	Super::PossessedBy(NewController);
 
 	InitAbilityActorInfo();
+	if (ASC)
+	{
+		// 清理上一个角色遗留在 PlayerState ASC 上的技能与效果（必须在 OnASCInit 重新施加 DNA 之前）
+		ASC->ClearAllAbilities();
+		ASC->RemoveActiveEffects(FGameplayEffectQuery());
+	}
 	OnASCInit();
 
 	if (ASC)
@@ -810,15 +819,22 @@ void ABaseCharacter::OnDead()
 		OverheadWidget->SetVisibility(false);
 	}
 
-	// 死亡后关闭子弹重叠，防止尸体阻挡或消耗子弹穿透力
+	// 死亡后切为物理刚体与场景阻挡，同时关闭角色碰撞与子弹重叠
 	if (USkeletalMeshComponent* Mesh3P = GetMesh3P())
 	{
+		Mesh3P->SetCollisionObjectType(ECollisionChannel::ECC_PhysicsBody);
+		Mesh3P->SetCollisionResponseToChannel(ECollisionChannel::ECC_WorldStatic, ECollisionResponse::ECR_Block);
+		Mesh3P->SetCollisionResponseToChannel(ECollisionChannel::ECC_WorldDynamic, ECollisionResponse::ECR_Block);
+		Mesh3P->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn, ECollisionResponse::ECR_Ignore);
 		Mesh3P->SetCollisionResponseToChannel(ECC::Projectile, ECollisionResponse::ECR_Ignore);
 		Mesh3P->SetGenerateOverlapEvents(false);
 	}
 
 	if (HasAuthority())
 	{
+		DeathHitDirection = LastHitDirection;
+		DeathHitLocation = LastHitLocation;
+
 		if (ABaseGameState* GS = GetWorld()->GetGameState<ABaseGameState>())
 		{
 			if (GS->EnvironmentManager)
@@ -827,6 +843,34 @@ void ABaseCharacter::OnDead()
 			}
 		}
 	}
+}
+
+float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	// 需在 Super 之前记录，Super 中的 OnTakeAnyDamage 可能直接触发死亡
+	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	{
+		const FPointDamageEvent* PointDamageEvent = static_cast<const FPointDamageEvent*>(&DamageEvent);
+		LastHitDirection = PointDamageEvent->ShotDirection;
+		LastHitLocation = PointDamageEvent->HitInfo.ImpactPoint;
+	}
+	else
+	{
+		// 摔落、燃烧等非点伤害致死不施加冲量
+		LastHitDirection = FVector::ZeroVector;
+	}
+
+	return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+}
+
+void ABaseCharacter::ApplyDeathImpulse()
+{
+	if (DeathHitDirection.IsNearlyZero()) return;
+
+	USkeletalMeshComponent* Mesh3P = GetMesh3P();
+	// 找离命中点最近的物理骨骼，命中哪里推哪里
+	FName BoneName = Mesh3P->FindClosestBone(DeathHitLocation, nullptr, 0.f, true);
+	Mesh3P->AddImpulse(DeathHitDirection * DeathImpulse, BoneName, true);
 }
 
 void ABaseCharacter::SetHealth(float TempHealth)

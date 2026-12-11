@@ -160,7 +160,23 @@ public:
 	virtual void OnDead();
 	void SetHealth(float TempHealth);
 
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+
 protected:
+	// 服务端记录最近一次点伤害的方向和位置
+	FVector LastHitDirection = FVector::ZeroVector;
+	FVector LastHitLocation = FVector::ZeroVector;
+	// 死亡时由服务端从 LastHit 拷贝，用于布娃娃冲量（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
+	UPROPERTY(Replicated)
+	FVector_NetQuantizeNormal DeathHitDirection;
+	UPROPERTY(Replicated)
+	FVector_NetQuantize DeathHitLocation;
+	// 布娃娃受击骨骼的速度变化（cm/s）
+	UPROPERTY(EditAnywhere, Category = "Dead")
+	float DeathImpulse = 2000.f;
+	// 需在开启物理模拟后调用
+	void ApplyDeathImpulse();
+
 	void OnMaxHealthChanged(const FOnAttributeChangeData& Data);
 	virtual void OnHealthChanged(const FOnAttributeChangeData& Data);
 	void OnJumpZVelocityChanged(const FOnAttributeChangeData& Data);

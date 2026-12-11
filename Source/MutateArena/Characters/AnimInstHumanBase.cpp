@@ -139,8 +139,8 @@ void UAnimInstHumanBase::NativeUpdateAnimation(float DeltaSeconds)
 		PrevEquipment = CurEquipment;
 	}
 
-	bHasEquipment = (CurEquipment != nullptr);
-	bHasWeapon = (CurWeapon != nullptr && CurWeapon->FragWeapon != nullptr);
+	bHasEquipment = !HumanChar->bIsDead && (CurEquipment != nullptr);
+	bHasWeapon = bHasEquipment && CurWeapon != nullptr && CurWeapon->FragWeapon != nullptr;
 	bIsPlayingActionMontage = IsAnyMontagePlaying();
 	bRawIsAiming = bHasWeapon && CombatComp->bIsAiming;
 

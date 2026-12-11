@@ -31,6 +31,7 @@ AEquipment::AEquipment()
 	CollisionSphere->SetCollisionResponseToChannel(ECollisionChannel::ECC_Pawn, ECollisionResponse::ECR_Ignore); // 忽略角色胶囊体
 	CollisionSphere->SetCollisionResponseToChannel(ECC::MeshTeam1, ECollisionResponse::ECR_Ignore);
 	CollisionSphere->SetCollisionResponseToChannel(ECC::MeshTeam2, ECollisionResponse::ECR_Ignore);
+	CollisionSphere->SetCollisionResponseToChannel(ECollisionChannel::ECC_PhysicsBody, ECollisionResponse::ECR_Ignore);
 	CollisionSphere->SetLinearDamping(1.f);
 	CollisionSphere->SetSphereRadius(20.f); // 离地面的距离
 
@@ -253,7 +254,7 @@ void AEquipment::Drop()
 		DestroyEquipmentTimerHandle,
 		this,
 		&ThisClass::DestroyEquipment,
-		200.f,
+		20.f,
 		false
 	);
 

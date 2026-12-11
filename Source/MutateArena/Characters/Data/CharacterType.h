@@ -19,7 +19,7 @@ enum class EMutantName : uint8
 	Ghost, // 幽灵
 	Smoker, // 烟鬼
 	Terminator, // 终结者
-	Boomer, // 肉弹
+	Boomer, // 肉弹 死亡后3s会爆炸
 
 	// 未实现
 	Caller, // 召唤者

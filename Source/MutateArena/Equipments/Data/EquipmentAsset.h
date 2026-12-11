@@ -259,11 +259,9 @@ public:
 	// 栓动武器开火后延迟播放拉栓蒙太奇的等待秒数（<= 0 表示开火后立即拉栓或无拉栓）
 	UPROPERTY(EditAnywhere)
 	float BoltActionDelay = 0.f;
-
 	// 拉栓蒙太奇开始播放后经过多少秒抛壳（直接对齐蒙太奇时间轴上枪机拉到后死点的秒数；<= 0 则走常规抛壳逻辑）
 	UPROPERTY(EditAnywhere)
 	float BoltActionShellEjectDelay = 0.f;
-
 	UPROPERTY(EditAnywhere)
 	TObjectPtr<UAnimMontage> BoltActionMontage1P_C;
 	UPROPERTY(EditAnywhere)

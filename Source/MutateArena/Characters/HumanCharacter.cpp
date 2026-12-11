@@ -452,6 +452,7 @@ void AHumanCharacter::ServerSpawnEquipments_Implementation(EEquipmentName Slot1N
 		CombatComp->InstantSwap(InitialActiveSlot);
 	}
 	CombatComp->LastEquipmentSlot = InitialLastSlot;
+	bHasInitLoadout = true;
 }
 
 void AHumanCharacter::AimButtonPressed(const FInputActionValue& Value)
@@ -620,7 +621,7 @@ void AHumanCharacter::SendSwapEquipmentEvent(EEquipmentSlot TargetEquipmentSlot)
 // 给予检测到的重叠装备
 void AHumanCharacter::GiveOverlappingEquipment(AEquipment* Equipment)
 {
-	if (bIsDead || Equipment == nullptr || Equipment->GetOwner() || CombatComp == nullptr) return;
+	if (!bHasInitLoadout || bIsDead || Equipment == nullptr || Equipment->GetOwner() || CombatComp == nullptr) return;
 	if (CombatComp->HasEquipmentInSlot(Equipment->GetEquipmentAsset()->GetEquipmentSlot())) return;
 	
 	bCanSwitchLoadout = false;
@@ -631,7 +632,7 @@ void AHumanCharacter::GiveOverlappingEquipment(AEquipment* Equipment)
 // 给予补给箱装备（服务端权威调用）
 void AHumanCharacter::GivePickupEquipment(APickupEquipment* PickupEquipment)
 {
-	if (!HasAuthority() || bIsDead || CombatComp == nullptr || !IsValid(PickupEquipment) || !ASC) return;
+	if (!HasAuthority() || !bHasInitLoadout || bIsDead || CombatComp == nullptr || !IsValid(PickupEquipment) || !ASC) return;
 
 	AEquipment* NewEquipment = PickupEquipment->Equipment;
 	if (NewEquipment == nullptr) return;
@@ -844,9 +845,13 @@ void AHumanCharacter::OnDead()
 	if (BaseController) DisableInput(BaseController);
 
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BodyMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	BodyMesh->SetSimulatePhysics(true);
 	BodyMesh->SetEnableGravity(true);
-	BodyMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	// MetaHuman 物理资产默认开启了关节角度与速度阻尼马达，切到 Ragdoll 配置并关闭速度阻尼以彻底释放手腕与四肢
+	BodyMesh->SetConstraintProfileForAll(TEXT("Ragdoll"));
+	BodyMesh->SetAllMotorsAngularVelocityDrive(false, false);
+	ApplyDeathImpulse();
 	
 	SetFirstPersonViewMode(false);
 }

@@ -24,7 +24,7 @@ FString ULibraryCommon::GetProjectVersion()
 
 int32 ULibraryCommon::GetBloodParticleCount(float Damage)
 {
-	return UKismetMathLibrary::MapRangeClamped(Damage, 40, 100, 2, 6);
+	return UKismetMathLibrary::MapRangeClamped(Damage, 1, 100, 1, 10);
 }
 
 FString ULibraryCommon::GetFormatTime(int32 CountdownTime)

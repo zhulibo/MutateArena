@@ -322,15 +322,4 @@ void AMelee::DropBlood(UPrimitiveComponent* OverlappedComponent, AActor* OtherAc
 		BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(Damage));
 		BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), OverlappedCharacter->BloodColor);
 	}
-
-	auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-		GetWorld(),
-		CharacterCommonAsset->BloodSmokeEffect,
-		TraceHitResult.ImpactPoint,
-		TraceHitResult.ImpactNormal.Rotation()
-	);
-	if (BloodSmokeEffectComponent)
-	{
-		BloodSmokeEffectComponent->SetVariableLinearColor(TEXT("SmokeColor"), OverlappedCharacter->BloodColor);
-	}
 }

@@ -56,11 +56,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Hurt")
 	UMaterialInterface* MI_Hurt;
 
-	// 血液（所有角色共用，颜色由 ABaseCharacter::BloodColor 运行时传入）
 	UPROPERTY(EditAnywhere, Category = "Blood")
 	class UNiagaraSystem* BloodEffect;
-	UPROPERTY(EditAnywhere, Category = "Blood")
-	UNiagaraSystem* BloodSmokeEffect;
 
 	// 闪光弹
 	UPROPERTY(EditAnywhere, Category = "Flashbang")

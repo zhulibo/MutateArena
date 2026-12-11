@@ -236,24 +236,6 @@ void AMutantCharacter::SkillButtonPressed(const FInputActionValue& Value)
 	}
 }
 
-void AMutantCharacter::Destroyed()
-{
-	// TODO 是否移到PossessedBy中更合适
-	if (ASC)
-	{
-		if (HasAuthority())
-		{
-			ASC->ClearAllAbilities();
-		}
-
-		// TODO 是否正确
-		FGameplayEffectQuery Query; // 未指定tag则移除全部
-		ASC->RemoveActiveEffects(Query);
-	}
-
-	Super::Destroyed();
-}
-
 USkeletalMeshComponent* AMutantCharacter::GetVisibleMesh() const
 {
 	// 1P 视角下若 Mesh1P 已配置骨骼网格体，优先使用 1P 网格体（兼容逐步迁移期间尚未配置 1P 网格体的角色退回 3P）
@@ -624,17 +606,6 @@ void AMutantCharacter::DropBlood(USkeletalMeshComponent* MeshComp, AActor* Other
 		BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(Damage));
 		BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), OverlappedCharacter->BloodColor);
 	}
-	
-	auto BloodSmokeEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-		GetWorld(),
-		CharacterCommonAsset->BloodSmokeEffect,
-		TraceHitResult.ImpactPoint,
-		TraceHitResult.ImpactNormal.Rotation()
-	);
-	if (BloodSmokeEffectComponent)
-	{
-		BloodSmokeEffectComponent->SetVariableLinearColor(TEXT("SmokeColor"), OverlappedCharacter->BloodColor);
-	}
 }
 
 void AMutantCharacter::MutantReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
@@ -676,9 +647,10 @@ void AMutantCharacter::OnDead()
 	if (BaseController) DisableInput(BaseController);
 
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	GetMesh()->SetSimulatePhysics(true);
 	GetMesh()->SetEnableGravity(true);
-	GetMesh()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	ApplyDeathImpulse();
 
 	SetFirstPersonViewMode(false);
 		
