@@ -15,6 +15,8 @@
 #include "MutateArena/UI/HUD/TeamDeadMatch/TeamDeadMatchContainer.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "GameFramework/PlayerState.h"
+#include "MutateArena/Abilities/MAAbilitySystemComponent.h"
+#include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/Characters/Data/InputAsset.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/UISubsystem.h"
@@ -252,6 +254,15 @@ void ABaseController::SetPlayerSpectate()
 {
 	if (HasAuthority())
 	{
+		if (ABasePlayerState* PS = GetPlayerState<ABasePlayerState>())
+		{
+			if (UAbilitySystemComponent* ASC = PS->GetAbilitySystemComponent())
+			{
+				ASC->ClearAllAbilities();
+				ASC->RemoveActiveEffects(FGameplayEffectQuery());
+			}
+		}
+
 		PlayerState->SetIsSpectator(true);
 		ChangeState(NAME_Spectating);
 		bPlayerIsWaiting = true;

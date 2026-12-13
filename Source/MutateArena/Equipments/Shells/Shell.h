@@ -48,4 +48,7 @@ protected:
 
 	UPROPERTY(EditAnywhere)
 	UMetaSoundSource* ShellSound_Wood;
+
+	UPROPERTY(EditAnywhere)
+	UMetaSoundSource* ShellSound_Water;
 };

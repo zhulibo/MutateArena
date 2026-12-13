@@ -28,6 +28,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "FootSound")
 	UMetaSoundSource* FootSound_Wood;
 	UPROPERTY(EditAnywhere, Category = "FootSound")
+	UMetaSoundSource* FootSound_Water;
+	UPROPERTY(EditAnywhere, Category = "FootSound")
 	UMetaSoundSource* FootLandSound_Concrete;
 	UPROPERTY(EditAnywhere, Category = "FootSound")
 	UMetaSoundSource* FootLandSound_Dirt;
@@ -35,6 +37,8 @@ public:
 	UMetaSoundSource* FootLandSound_Metal;
 	UPROPERTY(EditAnywhere, Category = "FootSound")
 	UMetaSoundSource* FootLandSound_Wood;
+	UPROPERTY(EditAnywhere, Category = "FootSound")
+	UMetaSoundSource* FootLandSound_Water;
 
 	// GAS
 	UPROPERTY(EditAnywhere, Category = "GAS")

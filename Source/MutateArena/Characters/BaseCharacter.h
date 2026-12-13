@@ -2,16 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
+#include "GameplayCueInterface.h"
 #include "GameplayEffectTypes.h"
 #include "ModularCharacter.h"
 #include "BaseCharacter.generated.h"
 
 class USceneCaptureComponent2D;
 class UCharacterAsset;
+class AWaterPool;
 enum class ECommonInputType : uint8;
 
 UCLASS(Abstract)
-class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface
+class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface, public IGameplayCueInterface
 {
 	GENERATED_BODY()
 
@@ -122,6 +124,7 @@ protected:
 
 public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	virtual void HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueTag, EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters) override;
 	UAttributeSetBase* GetAttributeSetBase();
 	float GetMaxHealth();
 	float GetHealth();
@@ -150,7 +153,7 @@ protected:
 	void CrouchButtonPressed(const FInputActionValue& Value);
 	void CrouchButtonReleased(const FInputActionValue& Value);
 
-	// 血量
+	// 血量与死亡
 public:
 	UPROPERTY(ReplicatedUsing = OnRep_bIsDead)
 	bool bIsDead = false;
@@ -158,15 +161,11 @@ public:
 	virtual void OnRep_bIsDead();
 	UFUNCTION()
 	virtual void OnDead();
-	void SetHealth(float TempHealth);
-
-	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+	void Die(const FVector& HitLocation = FVector::ZeroVector, const FVector& HitDirection = FVector::ZeroVector);
+	void NotifyHurt(float TakenDamage, const FVector& CauserLocation);
 
 protected:
-	// 服务端记录最近一次点伤害的方向和位置
-	FVector LastHitDirection = FVector::ZeroVector;
-	FVector LastHitLocation = FVector::ZeroVector;
-	// 死亡时由服务端从 LastHit 拷贝，用于布娃娃冲量（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
+	// 死亡时由服务端写入，用于布娃娃冲量（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
 	UPROPERTY(Replicated)
 	FVector_NetQuantizeNormal DeathHitDirection;
 	UPROPERTY(Replicated)
@@ -211,10 +210,11 @@ protected:
 	// 跌落
 	virtual void Landed(const FHitResult& Hit) override;
 	float CalcFallDamageRate();
-	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastPlayOuchSound(float DamageRate);
-	void LocalPlayOuchSound(float DamageRate);
+	void LocalPlayOuchSound();
 public:
+	// 当前所在水池（由 WaterPool 的水面 Overlap 维护，用于脚步/落地在水面高度生成水花）
+	TWeakObjectPtr<AWaterPool> CurrentWaterPool;
+
 	void PlayFootSound();
 	void PlayFootLandSound();
 protected:
@@ -248,7 +248,9 @@ protected:
 	float BloodRecoveryRate = 0.2f;
 	UPROPERTY()
 	float BloodRecoveryDelayTimer = 0.f; 
-	void ApplyHurtEffect(const FOnAttributeChangeData& Data);
+	UFUNCTION(Client, Unreliable)
+	void ClientNotifyHurt(float TakenDamage, FVector_NetQuantize CauserLocation);
+	void ApplyHurtEffect(float TakenDamage, const FVector& CauserLocation);
 	void UpdateHurtEffect(float DeltaSeconds);
 
 	UPROPERTY()

@@ -13,9 +13,10 @@
 #include "CommonInputSubsystem.h"
 #include "TimerManager.h"
 #include "MutateArena/Abilities/AttributeSetBase.h"
+#include "MutateArena/Abilities/GA_Death.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
-#include "MutateArena/Equipments/Data/DamageTypeFall.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 #include "MutateArena/System/PlayerSubsystem.h"
 #include "MutateArena/System/Storage/SaveGameSetting.h"
 #include "Camera/CameraComponent.h"
@@ -40,6 +41,7 @@
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/Assets/Data/CommonAsset.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
+#include "MutateArena/Maps/WaterPool.h"
 #include "MutateArena/System/DevSetting.h"
 #include "MutateArena/System/Storage/SaveGameLoadout.h"
 #include "MutateArena/System/GameplayTags.h"
@@ -504,6 +506,8 @@ void ABaseCharacter::PossessedBy(AController* NewController)
 
 	if (ASC)
 	{
+		ASC->GiveAbility(FGameplayAbilitySpec(UGA_Death::StaticClass(), 1, INDEX_NONE, this));
+
 		// 赋予默认值Effect
 		FGameplayEffectContextHandle EffectContext = ASC->MakeEffectContext();
 		EffectContext.AddSourceObject(this);
@@ -661,6 +665,20 @@ UAbilitySystemComponent* ABaseCharacter::GetAbilitySystemComponent() const
 	return ASC;
 }
 
+void ABaseCharacter::HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueTag, EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters)
+{
+	if (GameplayCueTag == TAG_GC_CHARACTER_OUCH && EventType == EGameplayCueEvent::Executed)
+	{
+		// 远端主控客户端已在 Landed() 本地立即播放，避免重复
+		if (HasAuthority() || !IsLocallyControlled())
+		{
+			LocalPlayOuchSound();
+		}
+	}
+
+	IGameplayCueInterface::HandleGameplayCue(Self, GameplayCueTag, EventType, Parameters);
+}
+
 UAttributeSetBase* ABaseCharacter::GetAttributeSetBase()
 {
 	return AttributeSetBase;
@@ -809,6 +827,30 @@ void ABaseCharacter::CrouchButtonReleased(const FInputActionValue& Value)
 
 void ABaseCharacter::OnRep_bIsDead()
 {
+	if (bIsDead)
+	{
+		OnDead();
+	}
+}
+
+void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection)
+{
+	if (bIsDead) return;
+
+	if (HasAuthority())
+	{
+		DeathHitLocation = HitLocation;
+		DeathHitDirection = HitDirection;
+
+		if (ASC && !ASC->HasMatchingGameplayTag(TAG_STATE_DEAD))
+		{
+			FGameplayEventData Payload;
+			ASC->HandleGameplayEvent(TAG_EVENT_DEATH, &Payload);
+		}
+	}
+
+	bIsDead = true;
+	OnDead();
 }
 
 void ABaseCharacter::OnDead()
@@ -830,37 +872,22 @@ void ABaseCharacter::OnDead()
 		Mesh3P->SetGenerateOverlapEvents(false);
 	}
 
-	if (HasAuthority())
-	{
-		DeathHitDirection = LastHitDirection;
-		DeathHitLocation = LastHitLocation;
+	GetCharacterMovement()->DisableMovement();
+	GetCharacterMovement()->StopMovementImmediately();
 
-		if (ABaseGameState* GS = GetWorld()->GetGameState<ABaseGameState>())
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+	if (BaseController) DisableInput(BaseController);
+
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	if (IsLocallyControlled())
+	{
+		if (UPlayerSubsystem* PlayerSubsystem = ULocalPlayer::GetSubsystem<UPlayerSubsystem>(GetWorld()->GetFirstLocalPlayerFromController()))
 		{
-			if (GS->EnvironmentManager)
-			{
-				GS->EnvironmentManager->ClearEnvironmentEffectsForASC(ASC);
-			}
+			PlayerSubsystem->SetIsDead();
 		}
+		GetWorldTimerManager().ClearTimer(MinimapUpdateTimer);
 	}
-}
-
-float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
-{
-	// 需在 Super 之前记录，Super 中的 OnTakeAnyDamage 可能直接触发死亡
-	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
-	{
-		const FPointDamageEvent* PointDamageEvent = static_cast<const FPointDamageEvent*>(&DamageEvent);
-		LastHitDirection = PointDamageEvent->ShotDirection;
-		LastHitLocation = PointDamageEvent->HitInfo.ImpactPoint;
-	}
-	else
-	{
-		// 摔落、燃烧等非点伤害致死不施加冲量
-		LastHitDirection = FVector::ZeroVector;
-	}
-
-	return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 }
 
 void ABaseCharacter::ApplyDeathImpulse()
@@ -871,20 +898,6 @@ void ABaseCharacter::ApplyDeathImpulse()
 	// 找离命中点最近的物理骨骼，命中哪里推哪里
 	FName BoneName = Mesh3P->FindClosestBone(DeathHitLocation, nullptr, 0.f, true);
 	Mesh3P->AddImpulse(DeathHitDirection * DeathImpulse, BoneName, true);
-}
-
-void ABaseCharacter::SetHealth(float TempHealth)
-{
-	if (AttributeSetBase)
-	{
-		AttributeSetBase->SetHealth(TempHealth);
-	}
-
-	if (BasePlayerState == nullptr) BasePlayerState = GetPlayerState<ABasePlayerState>();
-	if (BasePlayerState)
-	{
-		BasePlayerState->ForceNetUpdate(); // 立刻响应受伤者血量变化
-	}
 }
 
 void ABaseCharacter::OnMaxHealthChanged(const FOnAttributeChangeData& Data)
@@ -910,16 +923,6 @@ void ABaseCharacter::OnHealthChanged(const FOnAttributeChangeData& Data)
 		if (BaseController)
 		{
 			BaseController->SetHUDHealth(Data.NewValue);
-		}
-
-		// HACK 对局结束由突变体变为人类时会触发ApplyHurtEffect，拦截
-		if (ActorHasTag(ActorTags::HumanCharacter) && Data.NewValue == 500.f)
-		{
-			return;
-		}
-		if (Data.NewValue < Data.OldValue)
-		{
-			ApplyHurtEffect(Data);
 		}
 	}
 }
@@ -1060,13 +1063,17 @@ void ABaseCharacter::Landed(const FHitResult& Hit)
 	{
 		if (HasAuthority())
 		{
-			MulticastPlayOuchSound(DamageRate);
-			UGameplayStatics::ApplyDamage(this, GetMaxHealth() * DamageRate, Controller, this, UDamageTypeFall::StaticClass());
+			if (ASC)
+			{
+				FGameplayCueParameters CueParams;
+				CueParams.Location = GetActorLocation();
+				ASC->ExecuteGameplayCue(TAG_GC_CHARACTER_OUCH, CueParams);
+			}
+			ULibraryCombat::ApplyDamage(this, GetMaxHealth() * DamageRate, Controller, this, TAG_DAMAGE_FALL);
 		}
-
-		if (IsLocallyControlled())
+		else if (IsLocallyControlled())
 		{
-			LocalPlayOuchSound(DamageRate);
+			LocalPlayOuchSound();
 		}
 	}
 
@@ -1109,24 +1116,10 @@ float ABaseCharacter::CalcFallDamageRate()
 		DamageRate = FMath::GetMappedRangeValueClamped(HeightRange, DamageRange, DiffHighMeter);
 	}
 
-	// 检测是否有高骨密度 Tag，降低跌落伤害
-	if (ASC && ASC->HasMatchingGameplayTag(TAG_STATE_DNA_HighBoneDensity))
-	{
-		DamageRate = DamageRate * 0.4f;
-	}
-
 	return DamageRate;
 }
 
-void ABaseCharacter::MulticastPlayOuchSound_Implementation(float DamageRate)
-{
-	if (!IsLocallyControlled())
-	{
-		LocalPlayOuchSound(DamageRate);
-	}
-}
-
-void ABaseCharacter::LocalPlayOuchSound(float DamageRate)
+void ABaseCharacter::LocalPlayOuchSound()
 {
 	UGameplayStatics::PlaySoundAtLocation(this, GetCharacterAsset()->OuchSound, GetActorLocation());
 }
@@ -1145,7 +1138,8 @@ void ABaseCharacter::PlayFootSound()
 	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 	if (HitResult.bBlockingHit && AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
 	{
-		UMetaSoundSource* Sound = nullptr;
+		UMetaSoundSource* Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Concrete;
+		bool bIsWater = false;
 		switch (UGameplayStatics::GetSurfaceType(HitResult))
 		{
 		case EPhysicalSurface::SurfaceType1:
@@ -1160,8 +1154,17 @@ void ABaseCharacter::PlayFootSound()
 		case EPhysicalSurface::SurfaceType4:
 			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Wood;
 			break;
+		case EPhysicalSurface::SurfaceType5:
+			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Water;
+			bIsWater = true;
+			break;
 		default:
 			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Concrete;
+		}
+
+		if (bIsWater && CurrentWaterPool.IsValid())
+		{
+			CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 2.f);
 		}
 
 		float VolumeMultiplier;
@@ -1179,10 +1182,11 @@ void ABaseCharacter::PlayFootSound()
 			DynamicAttenuation
 		);
 
-		// 判断是否应该显示脚印
+		// 判断是否应该显示脚印（水中不留脚印）
 		bool bShouldShowFootprint = false;
 
 		// 获取本地玩家控制器
+		if (!bIsWater)
 		if (APlayerController* LocalPC = GetWorld()->GetFirstPlayerController())
 		{
 			// 获取本地玩家的 PlayerState
@@ -1281,6 +1285,13 @@ void ABaseCharacter::PlayFootLandSound()
 		case EPhysicalSurface::SurfaceType4:
 			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Wood;
 			break;
+		case EPhysicalSurface::SurfaceType5:
+			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Water;
+			if (CurrentWaterPool.IsValid())
+			{
+				CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 3.f);
+			}
+			break;
 		}
 
 		float VolumeMultiplier;
@@ -1342,7 +1353,10 @@ void ABaseCharacter::GetFootstepAudioSettings(float& OutVolumeMultiplier, USound
 
 void ABaseCharacter::FellOutOfWorld(const UDamageType& DmgType)
 {
-	UGameplayStatics::ApplyDamage(this, 999999, BaseController, this, UDamageTypeFall::StaticClass());
+	if (HasAuthority())
+	{
+		ULibraryCombat::ApplyDamage(this, 999999.f, Controller, this, TAG_DAMAGE_FALL);
+	}
 
 	// Super::FellOutOfWorld(DmgType);
 }
@@ -1472,8 +1486,25 @@ void ABaseCharacter::MulticastSprayPaint_Implementation(int32 RadioIndex, FVecto
 	}
 }
 
+void ABaseCharacter::NotifyHurt(float TakenDamage, const FVector& CauserLocation)
+{
+	if (IsLocallyControlled())
+	{
+		ApplyHurtEffect(TakenDamage, CauserLocation);
+	}
+	else
+	{
+		ClientNotifyHurt(TakenDamage, CauserLocation);
+	}
+}
+
+void ABaseCharacter::ClientNotifyHurt_Implementation(float TakenDamage, FVector_NetQuantize CauserLocation)
+{
+	ApplyHurtEffect(TakenDamage, CauserLocation);
+}
+
 // TODO 改进：血液屏幕方向对应攻击者方向 血液距屏幕边缘距离对应攻击者距离 血液多少对应伤害大小
-void ABaseCharacter::ApplyHurtEffect(const FOnAttributeChangeData& Data)
+void ABaseCharacter::ApplyHurtEffect(float TakenDamage, const FVector& CauserLocation)
 {
 	if (!MID_Hurt)
 	{
@@ -1486,10 +1517,7 @@ void ABaseCharacter::ApplyHurtEffect(const FOnAttributeChangeData& Data)
 	}
 	if (!MID_Hurt) return;
 
-	// 计算受到的伤害
-	float Damage = Data.OldValue - Data.NewValue;
-
-	if (Damage > 0.f)
+	if (TakenDamage > 0.f)
 	{
 		// 核心修改：如果当前没有血迹（从无到有），则随机生成 UV 偏移量
 		if (CurrentBloodIntensity <= 0.f)
@@ -1502,7 +1530,8 @@ void ABaseCharacter::ApplyHurtEffect(const FOnAttributeChangeData& Data)
 		}
 
 		// 根据伤害比例增加血迹强度
-		float DamageRatio = Damage / GetMaxHealth();
+		const float MaxHP = GetMaxHealth();
+		const float DamageRatio = MaxHP > 0.f ? (TakenDamage / MaxHP) : 1.f;
 		float AddedBlood = FMath::Clamp(DamageRatio * 4.f, 0.3f, 1.0f);
 
 		CurrentBloodIntensity = FMath::Clamp(CurrentBloodIntensity + AddedBlood, 0.0f, 1.0f);

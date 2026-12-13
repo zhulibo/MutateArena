@@ -6,8 +6,9 @@
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/HumanCharacter.h"
 #include "MutateArena/Equipments/Equipment.h"
-#include "MutateArena/Equipments/Data/DamageTypeFall.h"
+#include "MutateArena/Equipments/Projectiles/Projectile.h"
 #include "MutateArena/GameStates/BaseGameState.h"
+#include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/System/EOSSubsystem.h"
@@ -257,67 +258,93 @@ void ABaseMode::AssignTeam(AController* Controller, ETeam Team)
 	}
 }
 
+void ABaseMode::OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+	float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser)
+{
+	if (AttackerState && AttackerState != DamagedState)
+	{
+		AttackerState->AddDamage(TakenDamage);
+	}
+}
+
 // 击杀日志
-void ABaseMode::AddKillLog(ABasePlayerState* AttackerState, AActor* DamageCauser, const UDamageType* DamageType, ABasePlayerState* DamagedState)
+void ABaseMode::AddKillLog(ABasePlayerState* AttackerState, UObject* SourceObject, AActor* DamageCauser, const FGameplayTagContainer& DamageTags, ABasePlayerState* DamagedState)
 {
 	FText CauserName = FText::FromString(TEXT("-1"));
 	bool bIsMelee = false;
 
-	// 提前获取 AssetSubsystem
 	UAssetSubsystem* AssetSubsystem = nullptr;
 	if (UGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance() : nullptr)
 	{
 		AssetSubsystem = GameInstance->GetSubsystem<UAssetSubsystem>();
 	}
 
-	if (const UDamageTypeBase* DamageTypeBase = Cast<UDamageTypeBase>(DamageType))
+	auto ResolveEquipmentName = [SourceObject, DamageCauser]() -> EEquipmentName
 	{
-		switch (DamageTypeBase->DamageType)
+		if (const AEquipment* Equip = Cast<AEquipment>(SourceObject))
 		{
-		case EDamageCauserType::Equipment:
-			if (DamageCauser && DamageCauser->GetOwner())
-			{
-				if (AEquipment* CauserEquipment = Cast<AEquipment>(DamageCauser->GetOwner()))
-				{
-					if (AssetSubsystem)
-					{
-						if (UEquipmentAsset* Asset = AssetSubsystem->GetEquipmentAssetByName(CauserEquipment->EquipmentName))
-						{
-							CauserName = Asset->ShowName;
-						}
-					}
-				}
-			}
-			break;
-		case EDamageCauserType::Melee:
-			if (AEquipment* CauserEquipment = Cast<AEquipment>(DamageCauser))
-			{
-				if (AssetSubsystem)
-				{
-					if (UEquipmentAsset* Asset = AssetSubsystem->GetEquipmentAssetByName(CauserEquipment->EquipmentName))
-					{
-						CauserName = Asset->ShowName;
-						bIsMelee = true;
-					}
-				}
-			}
-			break;
-		case EDamageCauserType::MutantInfect:
-			CauserName = LOCTEXT("Infect", "Infect");
-			break;
-		case EDamageCauserType::MutantDamage:
-			CauserName = LOCTEXT("Damage", "Damage");
-			break;
-		case EDamageCauserType::Bleed:
-			CauserName = LOCTEXT("Bleed", "Bleed");
-			break;
-		case EDamageCauserType::AcidRain:
-			CauserName = LOCTEXT("AcidRain", "Acid Rain");
-			break;
-		case EDamageCauserType::Fall:
-			CauserName = LOCTEXT("Fall", "Fall");
-			break;
+			return Equip->EquipmentName;
 		}
+		if (const AEquipment* Equip = Cast<AEquipment>(DamageCauser))
+		{
+			return Equip->EquipmentName;
+		}
+		if (DamageCauser)
+		{
+			if (const AEquipment* OwnerEquip = Cast<AEquipment>(DamageCauser->GetOwner()))
+			{
+				return OwnerEquip->EquipmentName;
+			}
+			if (const AProjectile* Projectile = Cast<AProjectile>(DamageCauser))
+			{
+				return Projectile->ParentEquipmentName;
+			}
+		}
+		return EEquipmentName::None;
+	};
+
+	if (DamageTags.HasTag(TAG_DAMAGE_MELEE))
+	{
+		const EEquipmentName EquipName = ResolveEquipmentName();
+		if (AssetSubsystem && EquipName != EEquipmentName::None)
+		{
+			if (UEquipmentAsset* Asset = AssetSubsystem->GetEquipmentAssetByName(EquipName))
+			{
+				CauserName = Asset->ShowName;
+				bIsMelee = true;
+			}
+		}
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_EQUIPMENT))
+	{
+		const EEquipmentName EquipName = ResolveEquipmentName();
+		if (AssetSubsystem && EquipName != EEquipmentName::None)
+		{
+			if (UEquipmentAsset* Asset = AssetSubsystem->GetEquipmentAssetByName(EquipName))
+			{
+				CauserName = Asset->ShowName;
+			}
+		}
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_INFECT))
+	{
+		CauserName = LOCTEXT("Infect", "Infect");
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_ATTACK))
+	{
+		CauserName = LOCTEXT("Damage", "Damage");
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_BLEED))
+	{
+		CauserName = LOCTEXT("Bleed", "Bleed");
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_ACIDRAIN))
+	{
+		CauserName = LOCTEXT("AcidRain", "Acid Rain");
+	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_FALL))
+	{
+		CauserName = LOCTEXT("Fall", "Fall");
 	}
 
 	if (BaseGameState == nullptr) BaseGameState = GetGameState<ABaseGameState>();

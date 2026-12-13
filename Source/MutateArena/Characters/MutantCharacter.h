@@ -120,16 +120,10 @@ protected:
 	UFUNCTION()
 	virtual void DropBlood(USkeletalMeshComponent* MeshComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, float Damage, const FHitResult& TraceHitResult);
 
-	UFUNCTION()
-	void MutantReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser);
 public:
-	virtual void OnRep_bIsDead() override;
 	virtual void OnDead() override;
 	UPROPERTY(Replicated)
 	bool bKilledByMelee = false;
-	void MutantDead(bool bTempKilledByMelee);
-protected:
-	void RemoveMappingContext();
 
 public:
 	UFUNCTION(Server, Reliable)

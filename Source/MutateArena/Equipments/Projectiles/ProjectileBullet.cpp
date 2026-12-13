@@ -3,7 +3,8 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraComponent.h"
 #include "MutateArena/Characters/BaseCharacter.h"
-#include "MutateArena/Equipments/Data/DamageTypeEquipment.h"
+#include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -36,6 +37,7 @@ void AProjectileBullet::BeginPlay()
 	SetLifeSpan(LifeTime);
 
 	CurrentPenetrationPower = InitialPenetrationPower;
+	InstigatorController = GetInstigatorController();
 
 	// 对场景物体是碰撞
 	CollisionBox->OnComponentHit.AddUniqueDynamic(this, &ThisClass::OnHit);
@@ -82,24 +84,29 @@ void AProjectileBullet::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, 
 	FVector ShotDirection = ProjectileMovement->Velocity.GetSafeNormal();
 	if (ShotDirection.IsNearlyZero()) ShotDirection = GetActorForwardVector();
 
-	// 生成环境受击特效和正面弹孔
-	if (ImpactEffect) UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), ImpactEffect, Hit.ImpactPoint, GetActorRotation());
-	if (ImpactDecal && OtherComp)
+	EPhysicalSurface SurfaceType = Hit.PhysMaterial.IsValid() ? Hit.PhysMaterial->SurfaceType.GetValue() : SurfaceType_Default;
+
+	// 生成环境受击特效和正面弹孔（池底水面材质跳过，水花和入水声由 AWaterPool 水面 Overlap 触发）
+	if (SurfaceType != EPhysicalSurface::SurfaceType5)
 	{
-		auto DecalComponent = UGameplayStatics::SpawnDecalAttached(
-			ImpactDecal,
-			FVector(5.f, 5.f, 5.f),
-			OtherComp, NAME_None,
-			Hit.ImpactPoint,
-			Hit.ImpactNormal.Rotation(),
-			EAttachLocation::KeepWorldPosition,
-			LifeTime
-		);
-		if (DecalComponent)
+		if (ImpactEffect) UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(), ImpactEffect, Hit.ImpactPoint, GetActorRotation());
+		if (ImpactDecal && OtherComp)
 		{
-			DecalComponent->SetSortOrder(999);
-			DecalComponent->SetFadeOut(LifeTime - 1.f, 1.f, false);
-			DecalComponent->SetFadeScreenSize(0.002f);
+			auto DecalComponent = UGameplayStatics::SpawnDecalAttached(
+				ImpactDecal,
+				FVector(5.f, 5.f, 5.f),
+				OtherComp, NAME_None,
+				Hit.ImpactPoint,
+				Hit.ImpactNormal.Rotation(),
+				EAttachLocation::KeepWorldPosition,
+				LifeTime
+			);
+			if (DecalComponent)
+			{
+				DecalComponent->SetSortOrder(999);
+				DecalComponent->SetFadeOut(LifeTime - 1.f, 1.f, false);
+				DecalComponent->SetFadeScreenSize(0.002f);
+			}
 		}
 	}
 
@@ -109,7 +116,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, 
 	if (AssetSubsystem && AssetSubsystem->EquipmentCommonAsset && Hit.PhysMaterial.IsValid())
 	{
 		UMetaSoundSource* ImpactSound = nullptr;
-		switch (Hit.PhysMaterial->SurfaceType)
+		switch (SurfaceType)
 		{
 		case EPhysicalSurface::SurfaceType1:
 			ImpactSound = AssetSubsystem->EquipmentCommonAsset->ImpactSound_Concrete;
@@ -153,18 +160,19 @@ void AProjectileBullet::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, 
 	}
 
 	// 后施加伤害（如果木板碎了，碰撞在这瞬间才会消失）
-	if (HasAuthority() && OtherActor && GetInstigator())
+	if (HasAuthority() && OtherActor)
 	{
 		float FlightDistance = FVector::Distance(SpawnLocation, GetActorLocation());
 		float FinalDamage = GetDamage(FlightDistance) * CurrentPenetrationPower / InitialPenetrationPower; // TODO 伤害衰减临时方案
-		UGameplayStatics::ApplyPointDamage(
+		ULibraryCombat::ApplyPointDamage(
 			OtherActor,
 			FinalDamage,
 			ShotDirection,
 			Hit,
-			GetInstigator()->Controller,
+			InstigatorController.Get(),
 			this,
-			UDamageTypeEquipment::StaticClass()
+			TAG_DAMAGE_EQUIPMENT_WEAPON,
+			GetOwner()
 		);
 	}
 
@@ -260,14 +268,15 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 		// 服务端应用伤害
 		if (HasAuthority())
 		{
-			UGameplayStatics::ApplyPointDamage(
+			ULibraryCombat::ApplyPointDamage(
 				OtherActor,
 				FinalDamage,
 				ShotDirection,
 				ValidHit,
-				GetInstigator()->Controller,
+				InstigatorController.Get(),
 				this,
-				UDamageTypeEquipment::StaticClass()
+				TAG_DAMAGE_EQUIPMENT_WEAPON,
+				GetOwner()
 			);
 		}
 

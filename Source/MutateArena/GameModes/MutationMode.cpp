@@ -9,8 +9,6 @@
 #include "MutateArena/PlayerControllers/MutationController.h"
 #include "MutateArena/PlayerStates/MutationPlayerState.h"
 #include "MutateArena/GameStates/MutationGameState.h"
-#include "MutateArena/Equipments/Data/DamageTypeMutantInfect.h"
-#include "MutateArena/Equipments/Data/DamageTypeMutantDamage.h"
 #include "MutateArena/Equipments/Pickups/Pickup.h"
 #include "MutateArena/Equipments/Projectiles/ProjectileBullet.h"
 #include "MutateArena/PlayerStates/TeamType.h"
@@ -428,132 +426,111 @@ void AMutationMode::RandomMutate()
 	GetWorldTimerManager().SetTimer(SpawnHerbRepelReceivedTimerHandle, this, &ThisClass::SpawnHerbRepelReceived, 100.f);
 }
 
-void AMutationMode::HumanReceiveDamage(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
-                                       float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser)
+float AMutationMode::ModifyDamage(ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const
 {
-	if (DamagedCharacter == nullptr || DamagedController == nullptr) return;
-
-	AMutationPlayerState* DamagedState = Cast<AMutationPlayerState>(DamagedController->PlayerState);
-	if (DamagedState == nullptr) return;
-
-	// 只有存在攻击者时，才尝试获取 AttackerState
-	AMutationPlayerState* AttackerState = nullptr;
-	if (AttackerController)
+	if (Cast<AMutantCharacter>(DamagedChar))
 	{
-		AttackerState = Cast<AMutationPlayerState>(AttackerController->PlayerState);
-	}
-
-	// 设置受伤者血量
-	float TakenDamage = FMath::Clamp(Damage, 0.f, DamagedCharacter->GetHealth());
-	float Health = DamagedCharacter->GetHealth() - TakenDamage;
-	DamagedCharacter->SetHealth(Health);
-
-	// 处理攻击者得分和怒气 (如果存在攻击者，且不是自己伤害自己)
-	if (AttackerState && AttackerState != DamagedState) // 受到跌落伤害时，AttackerController和DamageCauser传的是自己
-	{
-		AttackerState->AddRage(Damage * 10);
-		AttackerState->AddDamage(TakenDamage);
-	}
-
-	// 人类死亡判定
-	if (DamagedCharacter->GetHealth() <= 0.f)
-	{
-		if (AttackerState && AttackerState != DamagedState)
+		AMutationGameState* MutGS = MutationGameState ? MutationGameState : GetGameState<AMutationGameState>();
+		if (MutGS)
 		{
-			AttackerState->AddKillStreak();
-		}
-
-		// 击杀日志
-		AddKillLog(AttackerState, DamageCauser, DamageType, DamagedState);
-
-		// 突变逻辑判定
-		bool bMutateImmediately = false;
-		if (const UDamageTypeBase* DamageTypeBase = Cast<UDamageTypeBase>(DamageType))
-		{
-			if (DamageTypeBase->DamageType == EDamageCauserType::MutantDamage)
+			InDamage *= MutGS->DamageMul;
+			if (DamageTags.HasTag(TAG_DAMAGE_MELEE))
 			{
-				bMutateImmediately = true;
-				Mutate(DamagedCharacter, DamagedController, ESpawnMutantReason::Damaged);
+				InDamage *= MutGS->MeleeDamageMul;
 			}
 		}
+	}
 
-		// 延迟重生 (酸雨致死、摔死等环境伤害通常走这里)
-		if (!bMutateImmediately)
+	return InDamage;
+}
+
+void AMutationMode::OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+	float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser)
+{
+	Super::OnCharacterDamaged(DamagedChar, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
+
+	if (Cast<AHumanCharacter>(DamagedChar))
+	{
+		if (AMutationPlayerState* MutAttacker = Cast<AMutationPlayerState>(AttackerState); MutAttacker && MutAttacker != DamagedState)
 		{
-			DamagedCharacter->MutationDead(true, ESpawnMutantReason::Fall); // 你可以加一个枚举专门表示 Environment 致死
+			MutAttacker->AddRage(RawDamage * 10.f);
+		}
+	}
+	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedChar))
+	{
+		if (AProjectileBullet* ProjectileBullet = Cast<AProjectileBullet>(DamageCauser))
+		{
+			const FVector ImpulseDirection = ProjectileBullet->GetActorForwardVector();
+			const float ForceMagnitude = ProjectileBullet->GetImpulse(RawDamage) * MutantChar->GetRepelReceivedMul();
+			MutantChar->ApplySuppressionForce(ImpulseDirection, ForceMagnitude);
+		}
+
+		if (AMutationPlayerState* MutDamaged = Cast<AMutationPlayerState>(DamagedState))
+		{
+			MutDamaged->AddRage(TakenDamage);
 		}
 	}
 }
 
-// 突变体受到伤害
-void AMutationMode::MutantReceiveDamage(AMutantCharacter* DamagedCharacter, ABaseController* DamagedController,
-                                        float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser)
+void AMutationMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+	ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject)
 {
-	if (MutationGameState == nullptr) MutationGameState = GetGameState<AMutationGameState>();
-	if (MutationGameState == nullptr) return;
-
-	if (DamagedCharacter == nullptr || DamagedController == nullptr) return;
-
-	AMutationPlayerState* DamagedState = Cast<AMutationPlayerState>(DamagedController->PlayerState);
-	if (DamagedState == nullptr) return;
-
-	AMutationPlayerState* AttackerState = nullptr;
-	if (AttackerController)
+	if (AttackerState && AttackerState != DamagedState)
 	{
-		AttackerState = Cast<AMutationPlayerState>(AttackerController->PlayerState);
+		AttackerState->AddKillStreak();
 	}
 
-	// 击退受伤者
-	if (AProjectileBullet* ProjectileBullet = Cast<AProjectileBullet>(DamageCauser))
-	{
-		FVector ImpulseDirection = ProjectileBullet->GetActorForwardVector();
-		float ForceMagnitude = ProjectileBullet->GetImpulse(Damage) * DamagedState->GetRepelReceivedMul();
-		DamagedCharacter->ApplySuppressionForce(ImpulseDirection, ForceMagnitude);
-	}
+	AddKillLog(AttackerState, SourceObject, DamageCauser, DamageTags, DamagedState);
 
-	// 设置受伤者血量
-	float TakenDamage = Damage * MutationGameState->DamageMul * DamagedState->GetDamageReceivedMul();
-	const UDamageTypeBase* DamageTypeBase = Cast<UDamageTypeBase>(DamageType);
-	if (DamageTypeBase && DamageTypeBase->DamageType == EDamageCauserType::Melee)
+	if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(DamagedChar))
 	{
-		TakenDamage *= MutationGameState->MeleeDamageMul;
-	}
-	TakenDamage = FMath::Clamp(TakenDamage, 0.f, DamagedCharacter->GetHealth());
-	float Health = DamagedCharacter->GetHealth() - TakenDamage;
-	DamagedCharacter->SetHealth(Health);
-
-	// 增加受伤者的怒气值
-	DamagedState->AddRage(TakenDamage);
-
-	// 处理攻击者得分 (如果存在攻击者，且不是自己伤害自己)
-	if (AttackerState && AttackerState != DamagedState) // 受到跌落伤害时，AttackerController和DamageCauser传的是自己
-	{
-		// 增加攻击者伤害分数
-		AttackerState->AddDamage(TakenDamage);
-	}
-
-	// 突变体死亡
-	if (DamagedCharacter->GetHealth() <= 0.f)
-	{
-		if (AttackerState && AttackerState != DamagedState)
+		if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_ATTACK))
 		{
-			// 增加攻击者连杀
-			AttackerState->AddKillStreak();
+			Mutate(HumanChar, DamagedController, ESpawnMutantReason::Damaged);
+		}
+		else
+		{
+			TWeakObjectPtr<AHumanCharacter> WeakHuman(HumanChar);
+			TWeakObjectPtr<AController> WeakController(DamagedController);
+			FTimerHandle RespawnTimerHandle;
+			GetWorldTimerManager().SetTimer(RespawnTimerHandle, [this, WeakHuman, WeakController]()
+			{
+				// 校验控制器仍指向该死亡角色，避免回合重置后旧定时器误触发突变
+				if (WeakHuman.IsValid() && WeakController.IsValid() && WeakController->GetPawn() == WeakHuman.Get())
+				{
+					Mutate(WeakHuman.Get(), WeakController.Get(), ESpawnMutantReason::Fall);
+				}
+			}, 3.f, false);
+		}
+	}
+	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedChar))
+	{
+		const bool bKilledByMelee = DamageTags.HasTag(TAG_DAMAGE_MELEE);
+		if (bKilledByMelee)
+		{
+			MutantChar->bKilledByMelee = true;
+			if (AMutationPlayerState* MutDamaged = Cast<AMutationPlayerState>(DamagedState))
+			{
+				MutDamaged->bKilledByMelee = true;
+			}
+
+			if (MutationGameState == nullptr) MutationGameState = GetGameState<AMutationGameState>();
+			if (MutationGameState)
+			{
+				MutationGameState->EndRoundIfAllBeKilledByMelee();
+			}
 		}
 
-		// 击杀日志
-		AddKillLog(AttackerState, DamageCauser, DamageType, DamagedState);
-
-		// 处理突变体死亡流程
-		bool bKilledByMelee = false;
-		if (DamageTypeBase && DamageTypeBase->DamageType == EDamageCauserType::Melee)
+		TWeakObjectPtr<AMutantCharacter> WeakMutant(MutantChar);
+		TWeakObjectPtr<ABaseController> WeakController(Cast<ABaseController>(DamagedController));
+		FTimerHandle RespawnTimerHandle;
+		GetWorldTimerManager().SetTimer(RespawnTimerHandle, [this, WeakMutant, WeakController, bKilledByMelee]()
 		{
-			bKilledByMelee = true;
-			DamagedState->bKilledByMelee = true;
-			MutationGameState->EndRoundIfAllBeKilledByMelee();
-		}
-
-		DamagedCharacter->MutantDead(bKilledByMelee);
+			if (WeakMutant.IsValid() && WeakController.IsValid() && WeakController->GetPawn() == WeakMutant.Get())
+			{
+				MutantRespawn(WeakMutant.Get(), WeakController.Get(), bKilledByMelee);
+			}
+		}, 3.f, false);
 	}
 }
 
@@ -576,7 +553,7 @@ void AMutationMode::GetInfect(AHumanCharacter* DamagedCharacter, ABaseController
 	AttackerState->AddRage(2000.f);
 
 	// 击杀日志
-	AddKillLog(AttackerState, AttackerCharacter, GetDefault<UDamageTypeMutantInfect>(), DamagedState);
+	AddKillLog(AttackerState, nullptr, AttackerCharacter, FGameplayTagContainer(TAG_DAMAGE_MUTANT_INFECT), DamagedState);
 
 	// 人类感染后突变
 	Mutate(DamagedCharacter, DamagedController, ESpawnMutantReason::Infected);
@@ -592,8 +569,8 @@ void AMutationMode::Mutate(ACharacter* Character, AController* Controller, ESpaw
 		FRotator ActorRotation = Character->GetActorRotation();
 		FRotator ViewRotation = Character->GetViewRotation();
 
-		// 人类死亡
-		HumanCharacter->MutationDead(false);
+		// 人类死亡（确保丢弃主武器并清理 ASC 状态）
+		HumanCharacter->Die();
 		HumanCharacter->Destroy();
 
 		// 重生为突变体

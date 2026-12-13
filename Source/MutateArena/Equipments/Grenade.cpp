@@ -12,7 +12,8 @@
 #include "MetaSoundSource.h"
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
-#include "GameFramework/DamageType.h"
+#include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 
 AGrenade::AGrenade()
 {
@@ -46,40 +47,35 @@ void AGrenade::ThrowOut()
 
 void AGrenade::ServerExplode()
 {
-	AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
-	ABaseController* BaseController = HumanCharacter ? Cast<ABaseController>(HumanCharacter->GetController()) : nullptr;
-
-	if (HumanCharacter && BaseController)
+	TArray<AActor*> IgnoreActors;
+	if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
+	if (ABaseGameState* BaseGameState = GetWorld()->GetGameState<ABaseGameState>())
 	{
-		TArray<AActor*> IgnoreActors;
-		if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
-		if (ABaseGameState* BaseGameState = GetWorld()->GetGameState<ABaseGameState>())
+		TArray<ABasePlayerState*> PlayerStates;
+		BaseGameState->GetPlayerStates(OwnerTeam, PlayerStates);
+		for (int32 i = 0; i < PlayerStates.Num(); ++i)
 		{
-			TArray<ABasePlayerState*> PlayerStates;
-			BaseGameState->GetPlayerStates(OwnerTeam, PlayerStates);
-			for (int32 i = 0; i < PlayerStates.Num(); ++i)
+			if (PlayerStates[i])
 			{
-				if (PlayerStates[i])
-				{
-					IgnoreActors.AddUnique(PlayerStates[i]->GetPawn());
-				}
+				IgnoreActors.AddUnique(PlayerStates[i]->GetPawn());
 			}
 		}
-
-		UGameplayStatics::ApplyRadialDamageWithFalloff(
-			this,
-			FragGrenade->Damage,
-			100.f,
-			GetActorLocation(),
-			FragGrenade->DamageInnerRadius,
-			FragGrenade->DamageOuterRadius,
-			1.f,
-			UDamageType::StaticClass(),
-			IgnoreActors,
-			this,
-			BaseController
-		);
 	}
+
+	ULibraryCombat::ApplyRadialDamageWithFalloff(
+		this,
+		FragGrenade->Damage,
+		100.f,
+		GetActorLocation(),
+		FragGrenade->DamageInnerRadius,
+		FragGrenade->DamageOuterRadius,
+		1.f,
+		TAG_DAMAGE_EQUIPMENT_THROWABLE,
+		IgnoreActors,
+		this,
+		InstigatorController.Get(),
+		this
+	);
 
 	MulticastExplodeEffects();
 

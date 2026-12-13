@@ -7,7 +7,8 @@
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Data/DamageTypeMelee.h"
+#include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 #include "Kismet/GameplayStatics.h"
 #include "Herbs/Herb.h"
 #include "Net/UnrealNetwork.h"
@@ -284,14 +285,15 @@ void AMelee::ServerApplyDamage_Implementation(AActor* OtherActor, AHumanCharacte
 		FHitResult FakeHit;
 		FakeHit.ImpactPoint = OtherActor->GetActorLocation();
 
-		UGameplayStatics::ApplyPointDamage(
+		ULibraryCombat::ApplyPointDamage(
 			OtherActor,
 			Damage,
 			HitDirection,
 			FakeHit,
 			InstigatorCharacter->Controller,
 			this,
-			UDamageTypeMelee::StaticClass()
+			TAG_DAMAGE_MELEE,
+			this
 		);
 	}
 }

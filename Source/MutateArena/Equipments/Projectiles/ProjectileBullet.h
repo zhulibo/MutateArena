@@ -50,4 +50,7 @@ protected:
 	TSet<AActor*> DamagedActors;
 	// 延迟一帧恢复速度的辅助函数
 	void RestoreVelocity(FVector NewVelocity);
+
+	// 缓存开火时的控制器，防止发射者死亡后弹体飞行期间击杀归属丢失
+	TWeakObjectPtr<AController> InstigatorController;
 };

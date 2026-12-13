@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "ModularGameMode.h"
 #include "BaseMode.generated.h"
 
@@ -21,8 +22,11 @@ public:
 	
 	float LevelStartTime = 0.f;
 
-	virtual void HumanReceiveDamage(class AHumanCharacter* DamagedCharacter, class ABaseController* DamagedController,
-		float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser) {}
+	virtual float ModifyDamage(class ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const { return InDamage; }
+	virtual void OnCharacterDamaged(ABaseCharacter* DamagedChar, class ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+		float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser);
+	virtual void OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) {}
 	
 protected:
 	virtual void BeginPlay() override;
@@ -44,7 +48,7 @@ protected:
 	AActor* FindCharacterPlayerStart(ETeam Team);
 	void AssignTeam(AController* Controller, ETeam Team);
 
-	void AddKillLog(class ABasePlayerState* AttackerState, AActor* DamageCauser, const UDamageType* DamageType, ABasePlayerState* DamagedState);
+	void AddKillLog(ABasePlayerState* AttackerState, UObject* SourceObject, AActor* DamageCauser, const FGameplayTagContainer& DamageTags, ABasePlayerState* DamagedState);
 
 	UFUNCTION()
 	void ChangeLobbyStatus(int64 Status);

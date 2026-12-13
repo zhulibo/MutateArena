@@ -13,10 +13,10 @@
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "Components/AudioComponent.h"
 #include "Components/SphereComponent.h"
-#include "MutateArena/Equipments/Data/DamageTypeEquipment.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
 #include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 
 AFireBottle::AFireBottle()
 {
@@ -157,8 +157,6 @@ void AFireBottle::ServerDetectActors()
 	}
 	
 	// 赋予火焰伤害
-	AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
-	ABaseController* BaseController = HumanCharacter ? Cast<ABaseController>(HumanCharacter->GetController()) : nullptr;
 	for (AActor* OverlapActor : OverlappingActors)
 	{
 		if (OverlapActor == nullptr) continue;
@@ -167,12 +165,13 @@ void AFireBottle::ServerDetectActors()
 		{
 			if (ABaseCharacter* BaseCharacter = Cast<ABaseCharacter>(OverlapActor))
 			{
-				UGameplayStatics::ApplyDamage(
+				ULibraryCombat::ApplyDamage(
 					BaseCharacter,
 					BaseCharacter->GetMaxHealth() * 0.05f,
-					BaseController, // 即使 Controller 为空，ApplyDamage 也允许执行环境伤害
+					InstigatorController.Get(),
 					this,
-					UDamageTypeEquipment::StaticClass()
+					TAG_DAMAGE_EQUIPMENT_THROWABLE,
+					this
 				);
 			}
 		}
@@ -180,12 +179,13 @@ void AFireBottle::ServerDetectActors()
 		{
 			if (ABaseCharacter* BaseCharacter = Cast<ABaseCharacter>(OverlapActor))
 			{
-				UGameplayStatics::ApplyDamage(
+				ULibraryCombat::ApplyDamage(
 					BaseCharacter,
 					BaseCharacter->GetMaxHealth() * 0.02f,
-					BaseController,
+					InstigatorController.Get(),
 					this,
-					UDamageTypeEquipment::StaticClass()
+					TAG_DAMAGE_EQUIPMENT_THROWABLE,
+					this
 				);
 			}
 		}

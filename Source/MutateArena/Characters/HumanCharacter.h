@@ -102,13 +102,7 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerSpawnEquipments(EEquipmentName Slot1, EEquipmentName Slot2, EEquipmentName Slot3, EEquipmentName Slot4);
 
-	UFUNCTION()
-	void HumanReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser);
 public:
-	virtual void OnRep_bIsDead() override;
-	void MutationDead(bool bNeedSpawn, ESpawnMutantReason SpawnMutantReason = ESpawnMutantReason::Fall);
-	void MeleeDead();
-	void TeamDeadMatchDead();
 	virtual void OnDead() override;
 
 	UPROPERTY(ReplicatedUsing = OnRep_bIsImmune)

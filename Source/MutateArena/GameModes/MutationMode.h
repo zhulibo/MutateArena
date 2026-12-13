@@ -7,6 +7,8 @@
 #include "MutationMode.generated.h"
 
 class AItemSpawnPoint;
+class AHumanCharacter;
+class ABaseController;
 
 namespace MatchState
 {
@@ -94,14 +96,14 @@ protected:
 	void RandomMutate();
 
 public:
-	virtual void HumanReceiveDamage(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
-		float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser) override;
+	virtual float ModifyDamage(ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const override;
+	virtual void OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+		float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser) override;
+	virtual void OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) override;
 
 	void GetInfect(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
 		AMutantCharacter* AttackerCharacter, ABaseController* AttackerController);
-
-	void MutantReceiveDamage(AMutantCharacter* DamagedCharacter, ABaseController* DamagedController,
-		float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser);
 
 	void SelectMutant(ACharacter* Character, AController* Controller);
 	void MutantRespawn(ACharacter* Character, ABaseController* BaseController, bool bKilledByMelee);

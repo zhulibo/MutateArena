@@ -133,6 +133,9 @@ void AShell::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveC
 		case EPhysicalSurface::SurfaceType4:
 			Sound = ShellSound_Wood;
 			break;
+		case EPhysicalSurface::SurfaceType5:
+			Sound = ShellSound_Water;
+			break;
 		}
 		if (Sound)
 		{

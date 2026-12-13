@@ -176,6 +176,10 @@ void AEnvironmentManager::ApplyEnvironmentInstanceToCharacter(const FActiveEnvir
 				FGameplayEffectSpecHandle SpecHandle = ASC->MakeOutgoingSpec(GEClass, 1.0f, Context);
 				if (SpecHandle.IsValid())
 				{
+					if (EnvInstance.EnvAsset->EnvironmentTag == TAG_STATE_ENV_ACIDRAIN)
+					{
+						SpecHandle.Data->AddDynamicAssetTag(TAG_DAMAGE_ACIDRAIN);
+					}
 					FActiveGameplayEffectHandle ActiveHandle = ASC->ApplyGameplayEffectSpecToSelf(*SpecHandle.Data.Get());
 					if (ActiveHandle.WasSuccessfullyApplied())
 					{

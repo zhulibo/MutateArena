@@ -34,6 +34,12 @@ void ASpectatorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 	{
 		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
 		{
+			// 被刀死切观战时前序角色未销毁不会触发 OnUnPossess，在此统一清理残余映射
+			Subsystem->RemoveMappingContext(InputAsset->BaseMappingContext);
+			Subsystem->RemoveMappingContext(InputAsset->HumanMappingContext);
+			Subsystem->RemoveMappingContext(InputAsset->MutantMappingContext);
+			Subsystem->RemoveMappingContext(InputAsset->RadialMenuMappingContext);
+
 			Subsystem->AddMappingContext(InputAsset->BaseMappingContext, 10);
 			Subsystem->AddMappingContext(InputAsset->SpectatorMappingContext, 20);
 		}

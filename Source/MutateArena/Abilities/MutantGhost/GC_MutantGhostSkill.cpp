@@ -90,7 +90,10 @@ bool AGC_MutantGhostSkill::OnRemove_Implementation(AActor* MyTarget, const FGame
 			}
 		}
 		
-		MutantGhost->ShowOverheadWidget(true);
+		if (!MutantGhost->bIsDead)
+		{
+			MutantGhost->ShowOverheadWidget(true);
+		}
 	}
 
 	return Super::OnRemove_Implementation(MyTarget, Parameters);

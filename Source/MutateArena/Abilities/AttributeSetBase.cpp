@@ -1,19 +1,20 @@
 #include "AttributeSetBase.h"
 
-#include "Kismet/GameplayStatics.h"
-#include "MutateArena/Equipments/Data/DamageTypeBleed.h"
 #include "GameplayEffectExtension.h"
 #include "Engine/World.h"
-#include "MutateArena/Characters/HumanCharacter.h"
-#include "MutateArena/Equipments/Data/DamageTypeAcidRain.h"
-#include "MutateArena/GameModes/MutationMode.h"
-#include "MutateArena/Maps/Environment/EnvironmentManager.h"
-#include "MutateArena/PlayerControllers/BaseController.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
+#include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/GameModes/BaseMode.h"
+#include "MutateArena/PlayerStates/BasePlayerState.h"
+#include "MutateArena/System/GameplayTags.h"
 #include "Net/UnrealNetwork.h"
 
 UAttributeSetBase::UAttributeSetBase()
 {
 	InitCharacterLevel(1.f);
+	InitDamageReceivedMul(1.f);
+	InitRepelReceivedMul(1.f);
 }
 
 void UAttributeSetBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -70,51 +71,95 @@ void UAttributeSetBase::ClampAttr(const FGameplayAttribute& Attribute, float& Ne
 void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)
 {
 	Super::PostGameplayEffectExecute(Data);
-	
-	// 拦截Damage：酸雨或 Terminator 的流血GE
+
 	if (Data.EvaluatedData.Attribute == GetDamageAttribute())
 	{
-		// 1. 获取本次 GE 造成的伤害值
-		float LocalDamageDone = GetDamage();
-       
-		// 2. 将 Damage 属性清零（非常重要，防止下一次 tick 累加）
+		const float RawDamage = GetDamage();
+		// 立即清零元属性，防止后续周期性执行累加
 		SetDamage(0.f);
+		if (RawDamage <= 0.f) return;
 
-		if (LocalDamageDone > 0.f)
+		UAbilitySystemComponent* TargetASC = GetOwningAbilitySystemComponent();
+		ABaseCharacter* DamagedChar = TargetASC ? Cast<ABaseCharacter>(TargetASC->GetAvatarActor()) : nullptr;
+		if (!DamagedChar || !DamagedChar->HasAuthority()) return;
+
+		// 防止同帧多发弹丸或持续伤害重复触发死亡与计分
+		if (DamagedChar->bIsDead || TargetASC->HasMatchingGameplayTag(TAG_STATE_DEAD)) return;
+
+		const FGameplayEffectContextHandle& Context = Data.EffectSpec.GetContext();
+		AActor* InstigatorActor = Context.GetOriginalInstigator();
+		AActor* DamageCauser = Context.GetEffectCauser();
+		UObject* SourceObject = Context.GetSourceObject();
+
+		ABasePlayerState* DamagedState = DamagedChar->GetPlayerState<ABasePlayerState>();
+		ABasePlayerState* AttackerState = Cast<ABasePlayerState>(InstigatorActor);
+		if (!AttackerState && InstigatorActor)
 		{
-			// 3. 获取受击者
-			AActor* TargetActor = GetOwningAbilitySystemComponent()->GetAvatarActor();
-          
-			// 4. 从 GE 的上下文中提取施法者
-			AActor* Instigator = Data.EffectSpec.GetContext().GetInstigator();
-			AController* InstigatorController = Instigator ? Instigator->GetInstigatorController() : nullptr;
-
-			// 5. 动态判断 DamageType
-			TSubclassOf<UDamageType> DamageTypeClass = UDamageTypeBase::StaticClass(); // 默认伤害类型
-          
-			if (Instigator)
+			if (const APawn* InstigatorPawn = Cast<APawn>(InstigatorActor))
 			{
-				// 情况 A：施法者是环境管理器，说明这是酸雨伤害
-				if (Instigator->IsA<AEnvironmentManager>())
-				{
-					DamageTypeClass = UDamageTypeAcidRain::StaticClass();
-				}
-				// 情况 B：施法者是突变体 (Terminator)，说明这是流血攻击
-				else if (Instigator->IsA<AMutantCharacter>()) 
-				{
-					DamageTypeClass = UDamageTypeBleed::StaticClass();
-				}
+				AttackerState = InstigatorPawn->GetPlayerState<ABasePlayerState>();
+			}
+			else if (const AController* InstigatorCtrl = InstigatorActor->GetInstigatorController())
+			{
+				AttackerState = InstigatorCtrl->GetPlayerState<ABasePlayerState>();
+			}
+		}
+
+		FGameplayTagContainer DamageTags;
+		Data.EffectSpec.GetAllAssetTags(DamageTags);
+
+		// 统一计算减伤倍率、DNA 抗性与游戏模式倍率
+		float ModifiedDamage = RawDamage * GetDamageReceivedMul();
+		if (DamageTags.HasTag(TAG_DAMAGE_FALL) && TargetASC->HasMatchingGameplayTag(TAG_STATE_DNA_HighBoneDensity))
+		{
+			ModifiedDamage *= 0.4f;
+		}
+
+		ABaseMode* BaseMode = DamagedChar->GetWorld()->GetAuthGameMode<ABaseMode>();
+		if (BaseMode)
+		{
+			ModifiedDamage = BaseMode->ModifyDamage(DamagedChar, ModifiedDamage, DamageTags);
+		}
+
+		ModifiedDamage = FMath::RoundToFloat(ModifiedDamage);
+		if (ModifiedDamage <= 0.f) return;
+
+		const float OldHealth = GetHealth();
+		const float TakenDamage = FMath::Clamp(ModifiedDamage, 0.f, OldHealth);
+		const float NewHealth = OldHealth - TakenDamage;
+		SetHealth(NewHealth);
+
+		if (DamagedState)
+		{
+			DamagedState->ForceNetUpdate();
+		}
+
+		const FVector CauserLoc = DamageCauser ? DamageCauser->GetActorLocation() : DamagedChar->GetActorLocation();
+		DamagedChar->NotifyHurt(TakenDamage, CauserLoc);
+
+		if (BaseMode)
+		{
+			BaseMode->OnCharacterDamaged(DamagedChar, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
+		}
+
+		if (NewHealth <= 0.f)
+		{
+			FVector HitLocation = FVector::ZeroVector;
+			FVector HitDirection = FVector::ZeroVector;
+			if (const FHitResult* HitResult = Context.GetHitResult())
+			{
+				HitLocation = HitResult->ImpactPoint;
+				HitDirection = (FVector(HitResult->TraceEnd) - FVector(HitResult->TraceStart)).GetSafeNormal();
 			}
 
-			// 6. 触发原生伤害系统
-			// 这将正确地路由到你的 AMutationMode::HumanReceiveDamage 并且携带正确的 DamageType
-			UGameplayStatics::ApplyDamage(
-			   TargetActor,
-			   LocalDamageDone,
-			   InstigatorController,
-			   Instigator,
-			   DamageTypeClass
-			);
+			// 在 Die() 可能解除控制关系前先缓存 Controller 供模式后续复活/突变使用
+			AController* DamagedController = DamagedChar->GetController();
+			DamagedChar->Die(HitLocation, HitDirection);
+
+			if (BaseMode)
+			{
+				BaseMode->OnCharacterKilled(DamagedChar, DamagedController, DamagedState, AttackerState, DamageTags, DamageCauser, SourceObject);
+			}
 		}
 	}
 }

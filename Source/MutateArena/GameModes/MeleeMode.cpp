@@ -165,57 +165,37 @@ void AMeleeMode::OnPostLogin(AController* Controller)
 	}
 }
 
-// 角色受到伤害
-void AMeleeMode::HumanReceiveDamage(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
-	float Damage, const UDamageType* DamageType, AController* AttackerController, AActor* DamageCauser)
+void AMeleeMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+	ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject)
 {
-	if (DamagedCharacter == nullptr || DamagedController == nullptr) return;
-
-	AMeleePlayerState* DamagedState = Cast<AMeleePlayerState>(DamagedController->PlayerState);
-	if (DamagedState == nullptr) return;
-
-	AMeleePlayerState* AttackerState = nullptr;
-	if (AttackerController)
+	if (AttackerState && AttackerState != DamagedState)
 	{
-		AttackerState = Cast<AMeleePlayerState>(AttackerController->PlayerState);
-	}
-
-	// 设置受伤者血量
-	float TakenDamage = FMath::Clamp(Damage, 0.f, DamagedCharacter->GetHealth());
-	float Health = DamagedCharacter->GetHealth() - TakenDamage;
-	DamagedCharacter->SetHealth(Health);
-
-	// 增加攻击者伤害分数
-	if (AttackerState && AttackerState != DamagedState) // 受到跌落伤害时，AttackerController和DamageCauser传的是自己
-	{
-		AttackerState->AddDamage(TakenDamage);
-	}
-
-	// 角色死亡
-	if (DamagedCharacter->GetHealth() <= 0.f)
-	{
-		if (AttackerState && AttackerState != DamagedState)
+		if (MeleeGameState == nullptr) MeleeGameState = GetGameState<AMeleeGameState>();
+		if (MeleeGameState)
 		{
-			// 增加攻击者所在队伍的分数
-			if (MeleeGameState == nullptr) MeleeGameState = GetGameState<AMeleeGameState>();
-			if (MeleeGameState)
-			{
-				MeleeGameState->AddTeamScore(AttackerState->Team);
-			}
-
-			// 增加攻击者连杀
-			AttackerState->AddKillStreak();
+			MeleeGameState->AddTeamScore(AttackerState->Team);
 		}
 
-		// 击杀日志 (之前的 AddKillLog 已经修复了传空指针的崩溃问题)
-		AddKillLog(AttackerState, DamageCauser, DamageType, DamagedState);
-
-		// 增加受伤者死亡次数
-		DamagedState->AddDeath();
-
-		// 处理受伤者死亡流程
-		DamagedCharacter->MeleeDead();
+		AttackerState->AddKillStreak();
 	}
+
+	AddKillLog(AttackerState, SourceObject, DamageCauser, DamageTags, DamagedState);
+
+	if (DamagedState)
+	{
+		DamagedState->AddDeath();
+	}
+
+	TWeakObjectPtr<ACharacter> WeakChar(DamagedChar);
+	TWeakObjectPtr<AController> WeakController(DamagedController);
+	FTimerHandle RespawnTimerHandle;
+	GetWorldTimerManager().SetTimer(RespawnTimerHandle, [this, WeakChar, WeakController]()
+	{
+		if (WeakChar.IsValid() && WeakController.IsValid() && WeakController->GetPawn() == WeakChar.Get())
+		{
+			HumanRespawn(WeakChar.Get(), WeakController.Get());
+		}
+	}, 3.f, false);
 }
 
 // 角色重生

@@ -13,8 +13,8 @@
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
 #include "MutateArena/Abilities/GameplayAbilityBase.h"
 #include "MutateArena/MutateArena.h"
-#include "MutateArena/Equipments/Data/DamageTypeMutantDamage.h"
 #include "MutateArena/GameModes/MutationMode.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 #include "MutateArena/PlayerControllers/MutationController.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/PlayerStates/MutationPlayerState.h"
@@ -64,11 +64,6 @@ void AMutantCharacter::BeginPlay()
 	Super::BeginPlay();
 	
 	GetMutantAsset();
-
-	if (HasAuthority())
-	{
-		OnTakeAnyDamage.AddUniqueDynamic(this, &ThisClass::MutantReceiveDamage);
-	}
 
 	UGameplayStatics::SpawnSoundAttached(MutantAsset->BornSound, GetMesh());
     
@@ -263,7 +258,7 @@ void AMutantCharacter::MoveCompleted(const FInputActionValue& Value)
 	Super::MoveCompleted(Value);
 
 	// 血量不满，激活回血技能。
-	if (GetHealth() < GetMaxHealth())
+	if (!bIsDead && GetHealth() < GetMaxHealth())
 	{
 		GetWorldTimerManager().SetTimer(StillTimerHandle, this, &ThisClass::ActivateRestoreAbility, 5.f);
 	}
@@ -561,20 +556,20 @@ void AMutantCharacter::ServerApplyDamage_Implementation(AActor* OtherActor, floa
 	FHitResult FakeHit;
 	FakeHit.ImpactPoint = OtherActor->GetActorLocation();
 
-	UGameplayStatics::ApplyPointDamage(
-		OtherActor, 
-		Damage, 
-		HitDirection, 
-		FakeHit, 
-		Controller, 
-		this, 
-		UDamageTypeMutantDamage::StaticClass()
+	ULibraryCombat::ApplyPointDamage(
+		OtherActor,
+		Damage,
+		HitDirection,
+		FakeHit,
+		Controller,
+		this,
+		TAG_DAMAGE_MUTANT_ATTACK
 	);
 
 	// 是人类触发感染
 	if (AHumanCharacter* DamagedCharacter = Cast<AHumanCharacter>(OtherActor))
 	{
-		if (!DamagedCharacter->bIsDead && !DamagedCharacter->bIsImmune)
+		if (IsValid(DamagedCharacter) && !DamagedCharacter->bIsDead && !DamagedCharacter->bIsImmune)
 		{
 			ABaseController* DamagedController = Cast<ABaseController>(DamagedCharacter->GetController());
 			if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
@@ -608,94 +603,18 @@ void AMutantCharacter::DropBlood(USkeletalMeshComponent* MeshComp, AActor* Other
 	}
 }
 
-void AMutantCharacter::MutantReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
-	AController* AttackerController, AActor* DamageCauser)
-{
-	if (bIsDead) return;
-
-	if (MutationMode == nullptr) MutationMode = GetWorld()->GetAuthGameMode<AMutationMode>();
-	if (MutationMode)
-	{
-		if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-		if (BaseController)
-		{
-			MutationMode->MutantReceiveDamage(this, BaseController, FMath::RoundToInt(Damage), DamageType, AttackerController, DamageCauser);
-		}
-	}
-}
-
-void AMutantCharacter::OnRep_bIsDead()
-{
-	Super::OnRep_bIsDead();
-
-	if (bIsDead)
-	{
-		OnDead();
-	}
-}
-
 void AMutantCharacter::OnDead()
 {
 	Super::OnDead();
 	
 	EndRestoreAbility();
 
-	GetCharacterMovement()->DisableMovement();
-	GetCharacterMovement()->StopMovementImmediately();
-
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController) DisableInput(BaseController);
-
-	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	GetMesh()->SetSimulatePhysics(true);
 	GetMesh()->SetEnableGravity(true);
 	ApplyDeathImpulse();
 
 	SetFirstPersonViewMode(false);
-		
-	FTimerHandle TimerHandle;
-	FTimerDelegate TimerDelegate;
-	TimerDelegate.BindWeakLambda(this, [this]() {
-			
-		// 被刀死不会销毁角色，Character不销毁的话不触发客户端的ABaseController::OnUnPossess, 主动RemoveMappingContext
-		if (bIsDead && bKilledByMelee && IsLocallyControlled()) // bIsDead 判断，防止因延迟导致复活后才执行此操作，误删新角色的输入
-		{
-			RemoveMappingContext();
-		}
-			
-		if (MutationMode == nullptr) MutationMode = GetWorld()->GetAuthGameMode<AMutationMode>();
-		if (MutationMode && HasAuthority())
-		{
-			MutationMode->MutantRespawn(this, BaseController, bKilledByMelee);
-		}
-			
-	});
-	GetWorld()->GetTimerManager().SetTimer(TimerHandle, TimerDelegate, 3.f, false);
-}
-
-void AMutantCharacter::MutantDead(bool bTempKilledByMelee)
-{
-	bKilledByMelee = bTempKilledByMelee;
-	bIsDead = true;
-	OnDead();
-}
-
-void AMutantCharacter::RemoveMappingContext()
-{
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (AssetSubsystem == nullptr || AssetSubsystem->InputAsset == nullptr || AssetSubsystem->InputAsset == nullptr) return;
-	
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
-	{
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(BaseController->GetLocalPlayer()))
-		{
-			Subsystem->RemoveMappingContext(AssetSubsystem->InputAsset->BaseMappingContext);
-			Subsystem->RemoveMappingContext(AssetSubsystem->InputAsset->MutantMappingContext);
-			Subsystem->RemoveMappingContext(AssetSubsystem->InputAsset->RadialMenuMappingContext);
-		}
-	}
 }
 
 void AMutantCharacter::ServerSelectMutant_Implementation(EMutantName TempMutantName)

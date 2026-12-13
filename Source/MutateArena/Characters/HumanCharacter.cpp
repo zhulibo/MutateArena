@@ -13,9 +13,6 @@
 #include "MutateArena/System/Storage/ConfigType.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Equipments/Pickups/PickupEquipment.h"
-#include "MutateArena/GameModes/MeleeMode.h"
-#include "MutateArena/GameModes/MutationMode.h"
-#include "MutateArena/GameModes/TeamDeadMatchMode.h"
 #include "MutateArena/GameStates/MeleeGameState.h"
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/System/AssetSubsystem.h"
@@ -133,11 +130,6 @@ void AHumanCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	GetHumanAsset();
-
-	if (HasAuthority())
-	{
-		OnTakeAnyDamage.AddUniqueDynamic(this, &ThisClass::HumanReceiveDamage);
-	}
 }
 
 const UHumanAsset* AHumanCharacter::GetHumanAsset()
@@ -717,92 +709,6 @@ void AHumanCharacter::TrySwitchLoadout()
 	}
 }
 
-void AHumanCharacter::HumanReceiveDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
-                                         AController* AttackerController, AActor* DamageCauser)
-{
-	if (bIsDead) return;
-
-	if (BaseMode == nullptr) BaseMode = GetWorld()->GetAuthGameMode<ABaseMode>();
-	if (BaseMode)
-	{
-		if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-		if (BaseController)
-		{
-			BaseMode->HumanReceiveDamage(this, BaseController, FMath::RoundToInt(Damage), DamageType, AttackerController, DamageCauser);
-		}
-	}
-}
-
-void AHumanCharacter::OnRep_bIsDead()
-{
-	Super::OnRep_bIsDead();
-
-	if (bIsDead)
-	{
-		OnDead();
-	}
-}
-
-void AHumanCharacter::MutationDead(bool bNeedSpawn, ESpawnMutantReason SpawnMutantReason)
-{
-	bIsDead = true;
-	OnDead();
-
-	if (HasAuthority() && bNeedSpawn)
-	{
-		FTimerHandle TimerHandle;
-		FTimerDelegate TimerDelegate;
-		TimerDelegate.BindWeakLambda(this, [this, SpawnMutantReason]()
-		{
-			if (AMutationMode* MutationMode = GetWorld()->GetAuthGameMode<AMutationMode>())
-			{
-				MutationMode->Mutate(this, Controller, SpawnMutantReason);
-			}
-		});
-		GetWorldTimerManager().SetTimer(TimerHandle, TimerDelegate, 3.f, false);
-	}
-}
-
-void AHumanCharacter::MeleeDead()
-{
-	bIsDead = true;
-	OnDead();
-
-	if (HasAuthority())
-	{
-		FTimerHandle TimerHandle;
-		FTimerDelegate TimerDelegate;
-		TimerDelegate.BindWeakLambda(this, [this]()
-		{
-			if (AMeleeMode* MeleeMode = GetWorld()->GetAuthGameMode<AMeleeMode>())
-			{
-				MeleeMode->HumanRespawn(this, Controller);
-			}
-		});
-		GetWorldTimerManager().SetTimer(TimerHandle, TimerDelegate, 3.f, false);
-	}
-}
-
-void AHumanCharacter::TeamDeadMatchDead()
-{
-	bIsDead = true;
-	OnDead();
-
-	if (HasAuthority())
-	{
-		FTimerHandle TimerHandle;
-		FTimerDelegate TimerDelegate;
-		TimerDelegate.BindWeakLambda(this, [this]()
-		{
-			if (ATeamDeadMatchMode* TeamDeadMatchMode = GetWorld()->GetAuthGameMode<ATeamDeadMatchMode>())
-			{
-				TeamDeadMatchMode->HumanRespawn(this, Controller);
-			}
-		});
-		GetWorldTimerManager().SetTimer(TimerHandle, TimerDelegate, 3.f, false);
-	}
-}
-
 void AHumanCharacter::OnDead()
 {
 	Super::OnDead();
@@ -838,13 +744,6 @@ void AHumanCharacter::OnDead()
 		}
 	}
 
-	GetCharacterMovement()->DisableMovement();
-	GetCharacterMovement()->StopMovementImmediately();
-
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController) DisableInput(BaseController);
-
-	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	BodyMesh->SetSimulatePhysics(true);
 	BodyMesh->SetEnableGravity(true);

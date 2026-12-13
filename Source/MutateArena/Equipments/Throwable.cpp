@@ -110,6 +110,12 @@ void AThrowable::ThrowOut()
 
 	if (AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner()))
 	{
+		if (HasAuthority())
+		{
+			InstigatorController = HumanCharacter->GetController();
+			if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
+		}
+
 		if (HumanCharacter->HasAuthority() || HumanCharacter->IsLocallyControlled())
 		{
 			float ThrowSpeed = FragThrowable->ThrowSpeed;
