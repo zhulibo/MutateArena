@@ -18,6 +18,8 @@ class MUTATEARENA_API UMAMovementComponent : public UCharacterMovementComponent
 
 public:
 	UMAMovementComponent();
+
+	virtual void BeginPlay() override;
 	
 	virtual bool CanAttemptJump() const override;
 	
@@ -47,10 +49,39 @@ public:
 	UPROPERTY()
 	float LadderLateralSpeedMultiplier = .5f;
 
+	bool IsOnLadder() const { return MovementMode == MOVE_Custom && CustomMovementMode == CMOVE_Ladder; }
+	void AddLadderMovementInput(const FVector2D& AxisVector);
+	void JumpOffLadder();
+
+	// 落地时结算跌落伤害与呼痛音效
+	void HandleFallDamage();
+
+	// 受击击退/压制力
+	float LastRepelTime = 0.f;
+	UPROPERTY()
+	float RepelCooldown = 0.2f;
+	void ApplySuppressionForce(FVector HitDirection, float PushStrength);
+	UFUNCTION(Client, Reliable)
+	void Client_PredictSuppressionForce(FVector HitDirection, float PushStrength);
+	void ExecuteRootMotionPush(FVector HitDirection, float PushStrength, float Duration);
+
 protected:
 	virtual void PhysCustom(float deltaTime, int32 Iterations) override;
 
 	void PhysLadder(float deltaTime, int32 Iterations);
+
+	UPROPERTY()
+	AActor* CurrentLadder = nullptr;
+	float LadderGrabCooldown = 0.0f;
+	UFUNCTION()
+	void OnLadderBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+	UFUNCTION()
+	void OnLadderEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+	void ExitLadderAndJump();
+	UFUNCTION(Server, Reliable)
+	void Server_JumpOffLadder();
+
+	float CalcFallDamageRate() const;
 
 	// 加速跳
 public:

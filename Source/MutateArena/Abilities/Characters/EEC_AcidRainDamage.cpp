@@ -4,14 +4,17 @@
 #include "Engine/World.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Abilities/AttributeSetBase.h"
+#include "MutateArena/GameModes/BaseMode.h"
 
 struct AcidRainStatics
 {
 	DECLARE_ATTRIBUTE_CAPTUREDEF(MaxHealth);
+	DECLARE_ATTRIBUTE_CAPTUREDEF(DamageReceivedMul);
 
 	AcidRainStatics()
 	{
 		DEFINE_ATTRIBUTE_CAPTUREDEF(UAttributeSetBase, MaxHealth, Target, false);
+		DEFINE_ATTRIBUTE_CAPTUREDEF(UAttributeSetBase, DamageReceivedMul, Target, false);
 	}
 };
 
@@ -24,6 +27,7 @@ static const AcidRainStatics& GetAcidRainStatics()
 UEEC_AcidRainDamage::UEEC_AcidRainDamage()
 {
 	RelevantAttributesToCapture.Add(GetAcidRainStatics().MaxHealthDef);
+	RelevantAttributesToCapture.Add(GetAcidRainStatics().DamageReceivedMulDef);
 }
 
 void UEEC_AcidRainDamage::Execute_Implementation(const FGameplayEffectCustomExecutionParameters& ExecutionParams,
@@ -56,11 +60,28 @@ void UEEC_AcidRainDamage::Execute_Implementation(const FGameplayEffectCustomExec
 		return;
 	}
 
-	float MaxHealth = 0.0f;
+	const FGameplayEffectSpec& Spec = ExecutionParams.GetOwningSpec();
 	FAggregatorEvaluateParameters EvaluationParameters;
+	EvaluationParameters.SourceTags = Spec.CapturedSourceTags.GetAggregatedTags();
+	EvaluationParameters.TargetTags = Spec.CapturedTargetTags.GetAggregatedTags();
+
+	float MaxHealth = 0.0f;
 	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(GetAcidRainStatics().MaxHealthDef, EvaluationParameters, MaxHealth);
 
-	float DamageAmount = MaxHealth * 0.007f;
+	float DamageReceivedMul = 1.0f;
+	ExecutionParams.AttemptCalculateCapturedAttributeMagnitude(GetAcidRainStatics().DamageReceivedMulDef, EvaluationParameters, DamageReceivedMul);
+
+	float DamageAmount = MaxHealth * 0.007f * DamageReceivedMul;
+
+	FGameplayTagContainer DamageTags;
+	Spec.GetAllAssetTags(DamageTags);
+	if (ABaseMode* BaseMode = TargetActor->GetWorld()->GetAuthGameMode<ABaseMode>())
+	{
+		DamageAmount = BaseMode->ModifyDamage(TargetActor, DamageAmount, DamageTags);
+	}
+
+	DamageAmount = FMath::RoundToFloat(DamageAmount);
+	if (DamageAmount <= 0.f) return;
 
 	OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(UAttributeSetBase::GetDamageAttribute(), EGameplayModOp::Additive, DamageAmount));
 }

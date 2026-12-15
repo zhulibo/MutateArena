@@ -52,6 +52,7 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_DAMAGE_ACIDRAIN, "Damage.AcidRain");
 UE_DEFINE_GAMEPLAY_TAG(TAG_DAMAGE_FALL, "Damage.Fall");
 
 // Human
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_HUMAN_IMMUNE, "State.Human.Immune");
 UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_DNA_EnhancedVision, "State.DNA.EnhancedVision");
 UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_DNA_EnhancedHearing, "State.DNA.EnhancedHearing");
 UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_DNA_EnhancedSmell, "State.DNA.EnhancedSmell");
@@ -88,10 +89,14 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_EVENT_MUTANT_ATTACK_RELEASED, "Event.Mutant.Attack.Re
 UE_DEFINE_GAMEPLAY_TAG(TAG_EVENT_MUTANT_ATTACK_FIRSTSECTIONEND, "Event.Mutant.Attack.FirstSectionEnd");
 
 // Environment
-UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_ACIDRAIN, "State.Environment.AcidRain");
-UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_BLOODMOON, "State.Environment.BloodMoon");
-UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_FOG, "State.Environment.Fog");
-UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_SNOW, "State.Environment.Snow");
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_ACIDRAIN, "State.Environment.AcidRain"); // 酸雨 人类和突变体待在室外会受到持续伤害
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_BLOODMOON, "State.Environment.BloodMoon"); // 血月 突变体升级快
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_FOG, "State.Environment.Fog"); // 雾 视线受阻
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_SNOW, "State.Environment.Snow"); // 雪 突变体回血速度慢
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_PLAGUE, "State.Environment.Plague"); // 瘟疫 突变体被刀死能复活
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_SPORE, "State.Environment.Spore"); // 孢子 突变体只能被减速无法被击退
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_MAGSTORM, "State.Environment.Magstorm"); // 磁暴 电子设备失效
+UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_RADIATION, "State.Environment.Radiation"); // 辐射 人类和突变体最大生命值降低
 
 // Environment 视觉参数
 UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS, "Environment.UDS"); // 定义父级标签 用于判断是否是UDS

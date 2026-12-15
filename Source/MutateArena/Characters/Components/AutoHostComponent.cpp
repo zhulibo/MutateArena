@@ -9,11 +9,37 @@
 #include "Components/StateTreeComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Perception/AIPerceptionComponent.h"
+#include "Perception/AIPerceptionStimuliSourceComponent.h"
+#include "Perception/AISenseConfig_Sight.h"
 #include "Perception/AISense_Sight.h"
 
 UAutoHostComponent::UAutoHostComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+}
+
+void UAutoHostComponent::SetupPerceptionComponents(
+	UStateTreeComponent* InStateTreeComp,
+	UAIPerceptionComponent* InAIPerceptionComp,
+	UAISenseConfig_Sight* InSightConfig,
+	UAIPerceptionStimuliSourceComponent* InStimuliSourceComp)
+{
+	InStateTreeComp->SetStartLogicAutomatically(false);
+
+	InAIPerceptionComp->SetAutoActivate(false);
+	InSightConfig->SightRadius = 2000.0f; // 视野半径
+	InSightConfig->LoseSightRadius = 2200.0f; // 丢失视野半径
+	InSightConfig->PeripheralVisionAngleDegrees = 90.0f; // 视角(90度，即前方180度范围)
+	InSightConfig->SetMaxAge(3.0f); // 记忆时间 (目标消失3秒后忘记)
+	// 让感知系统能检测所有阵营（因为默认只能检测"敌人"，而PlayerController没有默认的TeamID逻辑，可能需实现队伍接口）
+	InSightConfig->DetectionByAffiliation.bDetectEnemies = true;
+	InSightConfig->DetectionByAffiliation.bDetectNeutrals = true;
+	InSightConfig->DetectionByAffiliation.bDetectFriendlies = true;
+	InAIPerceptionComp->ConfigureSense(*InSightConfig);
+	InAIPerceptionComp->SetDominantSense(InSightConfig->GetSenseImplementation());
+
+	InStimuliSourceComp->RegisterForSense(UAISense_Sight::StaticClass());
+	InStimuliSourceComp->RegisterWithPerceptionSystem();
 }
 
 void UAutoHostComponent::BeginPlay()
@@ -35,6 +61,12 @@ void UAutoHostComponent::BeginPlay()
 
 void UAutoHostComponent::StartAFKCheck()
 {
+	// 只有本地激活感知
+	if (AIPerceptionComp)
+	{
+		AIPerceptionComp->Activate(true);
+	}
+
 	if (!GetWorld()) return;
 	
 	GetWorld()->GetTimerManager().SetTimer(AFKCheckTimerHandle, this, &ThisClass::CheckIdleStatus, 1.0f, true);

@@ -3,6 +3,11 @@
 #include "CommonButton.h"
 #include "CommonTextBlock.h"
 
+UConfirmScreen::UConfirmScreen()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void UConfirmScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

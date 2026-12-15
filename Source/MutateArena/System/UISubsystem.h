@@ -41,6 +41,7 @@ DECLARE_MULTICAST_DELEGATE_FourParams(FOnReceiveMsg, EMsgType MsgType, ETeam Tea
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAFKHosting, bool bIsHosting);
 DECLARE_MULTICAST_DELEGATE(FOnTeamPlayerStatesUpdated);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalTeamChange, ETeam Team);
+DECLARE_MULTICAST_DELEGATE(FOnKeyBindingsChanged);
 
 // Mutation
 DECLARE_MULTICAST_DELEGATE_TwoParams(FOnTeamNumChange, int32 TeamNum, ETeam Team);
@@ -109,6 +110,7 @@ public:
 	FOnAFKHosting OnAFKHosting;
 	FOnTeamPlayerStatesUpdated OnTeamPlayerStatesUpdated;
 	FOnLocalTeamChange OnLocalTeamChange;
+	FOnKeyBindingsChanged OnKeyBindingsChanged;
 	
 	// Mutation
 	FOnTeamNumChange OnTeamNumChange;

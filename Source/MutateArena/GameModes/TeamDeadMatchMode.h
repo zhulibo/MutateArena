@@ -21,7 +21,7 @@ public:
 	bool bWatchMatchState = false;
 	virtual void EndMatch() override;
 
-	virtual void OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+	virtual void OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) override;
 
 	void HumanRespawn(ACharacter* Character, AController* Controller);

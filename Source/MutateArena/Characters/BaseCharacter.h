@@ -5,6 +5,7 @@
 #include "GameplayCueInterface.h"
 #include "GameplayEffectTypes.h"
 #include "ModularCharacter.h"
+#include "MutateArena/Interfaces/CombatTarget.h"
 #include "BaseCharacter.generated.h"
 
 class USceneCaptureComponent2D;
@@ -13,7 +14,7 @@ class AWaterPool;
 enum class ECommonInputType : uint8;
 
 UCLASS(Abstract)
-class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface, public IGameplayCueInterface
+class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface, public IGameplayCueInterface, public ICombatTarget
 {
 	GENERATED_BODY()
 
@@ -52,6 +53,15 @@ public:
 	class USpringArmComponent* MinimapBoom;
 	UPROPERTY(VisibleAnywhere)
 	USceneCaptureComponent2D* MinimapCapture;
+	UPROPERTY(VisibleAnywhere)
+	class UMinimapComponent* MinimapComp;
+	
+	UPROPERTY(VisibleAnywhere)
+	class UFootstepComponent* FootstepComp;
+	UPROPERTY(VisibleAnywhere)
+	class UScreenEffectComponent* ScreenEffectComp;
+	UPROPERTY(VisibleAnywhere)
+	class UCommunicationComponent* CommunicationComp;
 	
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PostInitializeComponents() override;
@@ -96,8 +106,6 @@ protected:
 	void PollInit_ControllerAndPSAndTeam();
 	bool bIsLocallyControllerReady = false;
 	virtual void OnLocallyControllerReady();
-	FTimerHandle MinimapUpdateTimer;
-	void UpdateMinimapCapture();
 	
 public:
 	UPROPERTY()
@@ -120,11 +128,18 @@ protected:
 	class UAttributeSetBase* AttributeSetBase;
 	virtual void InitAbilityActorInfo();
 	virtual void OnASCInit();
-	void OnEnhancedVisionTagChanged(FGameplayTag GameplayTag, int NewCount);
 
 public:
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueTag, EGameplayCueEvent::Type EventType, const FGameplayCueParameters& Parameters) override;
+
+	// ICombatTarget
+	virtual bool IsCombatTargetDead() const override { return bIsDead; }
+	virtual void NotifyCombatHurt(float TakenDamage, const FVector& CauserLocation) override;
+	virtual void HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection) override;
+
+	// 原生 TakeDamage 误用哨兵：角色伤害必须走 ULibraryCombat / GAS
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 	UAttributeSetBase* GetAttributeSetBase();
 	float GetMaxHealth();
 	float GetHealth();
@@ -162,7 +177,6 @@ public:
 	UFUNCTION()
 	virtual void OnDead();
 	void Die(const FVector& HitLocation = FVector::ZeroVector, const FVector& HitDirection = FVector::ZeroVector);
-	void NotifyHurt(float TakenDamage, const FVector& CauserLocation);
 
 protected:
 	// 死亡时由服务端写入，用于布娃娃冲量（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
@@ -209,68 +223,10 @@ protected:
 	double LastJumpPressedTime = -100.f;
 	// 跌落
 	virtual void Landed(const FHitResult& Hit) override;
-	float CalcFallDamageRate();
-	void LocalPlayOuchSound();
 public:
 	// 当前所在水池（由 WaterPool 的水面 Overlap 维护，用于脚步/落地在水面高度生成水花）
 	TWeakObjectPtr<AWaterPool> CurrentWaterPool;
-
-	void PlayFootSound();
-	void PlayFootLandSound();
 protected:
-	void GetFootstepAudioSettings(float& OutVolumeMultiplier, class USoundAttenuation*& OutAttenuation);
 	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
-
-public:
-	void SendRadio(int32 RadioIndex);
-protected:
-	UFUNCTION(Server, Unreliable)
-	void ServerPlayRadioSound(int32 RadioIndex);
-	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastPlayRadioSound(int32 RadioIndex);
-	void LocalPlayRadioSound(int32 RadioIndex);
-
-	UPROPERTY()
-	UDecalComponent* SprayPaintDecal;
-public:
-	void SprayPaint(int32 RadioIndex);
-protected:
-	UFUNCTION(Server, Unreliable)
-	void ServerSprayPaint(int32 RadioIndex, FVector_NetQuantize ImpactPoint, FVector_NetQuantizeNormal ImpactNormal, UPrimitiveComponent* HitComp, FName BoneName);
-	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastSprayPaint(int32 RadioIndex, FVector_NetQuantize ImpactPoint, FVector_NetQuantizeNormal ImpactNormal, UPrimitiveComponent* HitComp, FName BoneName);
-
-	UPROPERTY()
-	UMaterialInstanceDynamic* MID_Hurt;
-	UPROPERTY()
-	float CurrentBloodIntensity = 0.f;
-	UPROPERTY()
-	float BloodRecoveryRate = 0.2f;
-	UPROPERTY()
-	float BloodRecoveryDelayTimer = 0.f; 
-	UFUNCTION(Client, Unreliable)
-	void ClientNotifyHurt(float TakenDamage, FVector_NetQuantize CauserLocation);
-	void ApplyHurtEffect(float TakenDamage, const FVector& CauserLocation);
-	void UpdateHurtEffect(float DeltaSeconds);
-
-	UPROPERTY()
-	UMaterialInstanceDynamic* MID_Flashbang;
-	FTimerHandle TimerHandle_FlashbangEnd;
-	// 记录当前闪光效果的绝对结束时间戳，用于防止较弱的闪光弹覆盖强闪光弹
-	float FlashbangEndTime = 0.f; 
-	void ClearFlashbangEffect();
-public:
-	void ApplyFlashbangEffect(float InRadius, float InMaxFlashTime, float InMaxCapTime, float InFlashTime, float InDistance, float InAngle);
-
-	UFUNCTION()
-	void OnLadderBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
-	UFUNCTION()
-	void OnLadderEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
-	UPROPERTY()
-	AActor* CurrentLadder = nullptr;
-	float LadderGrabCooldown = 0.0f;
-	void ExitLadderAndJump();
-	UFUNCTION(Server, Reliable)
-	void Server_JumpOffLadder();
 	
 };

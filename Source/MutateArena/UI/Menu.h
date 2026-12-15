@@ -1,16 +1,19 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "MutateArena/System/EOSSubsystem.h"
 #include "Menu.generated.h"
 
 enum class EMsgResult : uint8;
 
 UCLASS()
-class MUTATEARENA_API UMenu : public UCommonActivatableWidget
+class MUTATEARENA_API UMenu : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UMenu();
 
 protected:
 	virtual void NativeOnInitialized() override;

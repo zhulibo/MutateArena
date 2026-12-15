@@ -10,12 +10,14 @@
 #include "GameFramework/DamageType.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
-#include "MutateArena/Abilities/GE_Damage.h"
+#include "MutateArena/Abilities/MAGameplayEffectContext.h"
+#include "MutateArena/Abilities/Characters/GE_Damage.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/GameplayTags.h"
 
 namespace
 {
+	// 构建伤害 GE 上下文，记录攻击者、致伤载体与来源装备
 	FGameplayEffectContextHandle MakeDamageEffectContext(
 		UAbilitySystemComponent* TargetASC,
 		AController* EventInstigator,
@@ -44,6 +46,7 @@ namespace
 		return Context;
 	}
 
+	// 生成 UGE_Damage 实例并写入基础伤害与伤害类型 Tag 后施加给目标
 	void ApplyDamageSpecToASC(
 		UAbilitySystemComponent* TargetASC,
 		float BaseDamage,
@@ -62,6 +65,7 @@ namespace
 		}
 	}
 
+	// 从爆炸中心向目标组件打射线，检查是否被墙体等障碍物遮挡
 	bool IsComponentDamageableFrom(
 		UPrimitiveComponent* VictimComp,
 		const FVector& Origin,
@@ -78,17 +82,19 @@ namespace
 		FVector TraceStart = Origin;
 		if (Origin == TraceEnd)
 		{
-			TraceStart.Z += 0.01f;
+			TraceStart.Z += 0.01f; // 避免起点与终点重合导致射线直接跳过
 		}
 
 		if (TraceChannel != ECC_MAX)
 		{
 			if (World->LineTraceSingleByChannel(OutHitResult, TraceStart, TraceEnd, TraceChannel, LineParams))
 			{
+				// 命中了目标组件本身才算未被遮挡
 				return OutHitResult.Component == VictimComp;
 			}
 		}
 
+		// 射线未撞到任何阻挡物，构造一个指向爆炸中心的默认命中信息
 		const FVector FakeHitLoc = VictimComp->GetComponentLocation();
 		const FVector FakeHitNorm = (Origin - FakeHitLoc).GetSafeNormal();
 		OutHitResult = FHitResult(VictimComp->GetOwner(), VictimComp, FakeHitLoc, FakeHitNorm);
@@ -133,16 +139,18 @@ void ULibraryCombat::ApplyPointDamage(
 	{
 		FGameplayEffectContextHandle Context = MakeDamageEffectContext(TargetASC, EventInstigator, DamageCauser, SourceObject);
 
-		// 通过原生 HitResult 的 TraceStart -> TraceEnd 编码受击方向，供死亡布娃娃冲量使用
+		// 写入命中信息与显式受击方向，供死亡布娃娃冲量使用
 		FHitResult ContextHit = HitInfo;
 		if (ContextHit.ImpactPoint.IsNearlyZero())
 		{
 			ContextHit.ImpactPoint = TargetActor->GetActorLocation();
 		}
-		const FVector SafeDir = HitFromDirection.GetSafeNormal();
-		ContextHit.TraceStart = FVector(ContextHit.ImpactPoint) - SafeDir * 100.f;
-		ContextHit.TraceEnd = ContextHit.ImpactPoint;
 		Context.AddHitResult(ContextHit, true);
+
+		if (FMAGameplayEffectContext* MAContext = FMAGameplayEffectContext::ExtractEffectContext(Context))
+		{
+			MAContext->SetShotDirection(HitFromDirection);
+		}
 
 		ApplyDamageSpecToASC(TargetASC, BaseDamage, Context, DamageTag);
 	}
@@ -173,6 +181,7 @@ bool ULibraryCombat::ApplyRadialDamageWithFalloff(
 	FCollisionQueryParams SphereParams(SCENE_QUERY_STAT(ApplyRadialDamage), false, DamageCauser);
 	SphereParams.AddIgnoredActors(IgnoreActors);
 
+	// 1. 球形重叠查询外半径内所有动态物体
 	TArray<FOverlapResult> Overlaps;
 	World->OverlapMultiByObjectType(
 		Overlaps,
@@ -183,6 +192,7 @@ bool ULibraryCombat::ApplyRadialDamageWithFalloff(
 		SphereParams
 	);
 
+	// 2. 过滤被遮挡的组件，并按 Actor 归类（同一 Actor 可能有多个受击组件）
 	TMap<AActor*, TArray<FHitResult>> OverlapComponentMap;
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
@@ -200,6 +210,7 @@ bool ULibraryCombat::ApplyRadialDamageWithFalloff(
 		}
 	}
 
+	// 3. 逐个结算：有 ASC 算距离衰减后走 GAS，无 ASC 回退原生径向伤害
 	bool bAppliedDamage = false;
 	for (const auto& Pair : OverlapComponentMap)
 	{
@@ -208,6 +219,7 @@ bool ULibraryCombat::ApplyRadialDamageWithFalloff(
 
 		if (UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Victim))
 		{
+			// 取该 Actor 离爆炸中心最近的受击组件距离计算衰减
 			float MinDist = TNumericLimits<float>::Max();
 			for (const FHitResult& Hit : ComponentHits)
 			{

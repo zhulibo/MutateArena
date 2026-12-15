@@ -6,6 +6,11 @@
 #include "MutateArena/Characters/Data/DNAAsset2.h"
 #include "MutateArena/System/AssetSubsystem.h"
 
+UDNASelectScreen::UDNASelectScreen()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void UDNASelectScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

@@ -6,6 +6,7 @@
 
 class UImage;
 class UCanvasPanel;
+class USizeBox;
 class UMinimapIcon;
 class ABasePlayerState;
 
@@ -16,9 +17,13 @@ class MUTATEARENA_API UMinimap : public UCommonUserWidget
 
 public:
 	UPROPERTY(meta = (BindWidget))
+	USizeBox* MinimapSizeBox;
+
+	UPROPERTY(meta = (BindWidget))
 	UImage* MinimapImage;
 
 protected:
+	virtual void NativePreConstruct() override;
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override; 
 	virtual void NativeDestruct() override;

@@ -14,6 +14,7 @@ class MUTATEARENA_API ULibraryCombat : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 public:
+	// 普通无方向伤害（如燃烧瓶、跌落等）
 	static void ApplyDamage(
 		AActor* TargetActor,
 		float BaseDamage,
@@ -23,6 +24,7 @@ public:
 		UObject* SourceObject = nullptr
 	);
 
+	// 带命中点与方向的点伤害（如子弹、近战、突变体攻击，用于布娃娃冲量与木板定向破碎）
 	static void ApplyPointDamage(
 		AActor* TargetActor,
 		float BaseDamage,
@@ -34,6 +36,7 @@ public:
 		UObject* SourceObject = nullptr
 	);
 
+	// 带视线遮挡检测与距离衰减的范围爆炸伤害（如手雷）
 	static bool ApplyRadialDamageWithFalloff(
 		const UObject* WorldContextObject,
 		float BaseDamage,

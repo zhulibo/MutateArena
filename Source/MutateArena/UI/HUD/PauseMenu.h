@@ -1,15 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "PauseMenu.generated.h"
 
 enum class EMsgResult : uint8;
 
 UCLASS()
-class MUTATEARENA_API UPauseMenu : public UCommonActivatableWidget
+class MUTATEARENA_API UPauseMenu : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UPauseMenu();
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -23,11 +26,6 @@ protected:
 	class UUISubsystem* UISubsystem;
 	UPROPERTY()
 	class UAssetSubsystem* AssetSubsystem;
-	
-	UPROPERTY()
-	bool bWantToBack = true;
-	UFUNCTION()
-	void OnDeactivatedInternal();
 
 	UPROPERTY(meta = (BindWidget))
 	class UCommonButton* LoadoutSelectButton;

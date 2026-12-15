@@ -1,15 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "MutantSelect.generated.h"
 
 enum class EMutantName : uint8;
 
 UCLASS()
-class MUTATEARENA_API UMutantSelect : public UCommonActivatableWidget
+class MUTATEARENA_API UMutantSelect : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UMutantSelect();
 
 protected:
 	virtual void NativeOnInitialized() override;

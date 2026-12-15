@@ -4,6 +4,8 @@
 #include "CommonInputTypeEnum.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Input/CommonUIActionRouterBase.h"
+#include "Input/CommonUIInputTypes.h"
 #include "TimerManager.h"
 #include "Engine/GameInstance.h"
 #include "MutateArena/MutateArena.h"
@@ -218,9 +220,9 @@ void ABaseController::AddGameLayout()
 	if (UGameLayout* GameLayout = CreateWidget<UGameLayout>(this, GameLayoutClass))
 	{
 		GameLayout->AddToViewport();
+		GameLayout->ActivateWidget();
 
-		FocusGame();
-
+		// 压入的 HUD 容器继承自 UActivatableWidgetBase（InputConfig = Game），激活后由 CommonUI 自动聚焦游戏输入，无需再手动调用 FocusGame()
 		if (GetWorld()->GetGameState()->ActorHasTag(ActorTags::GameStateMutation))
 		{
 			GameLayout->GameStack->AddWidget(GameLayout->MutationContainerClass);
@@ -238,16 +240,29 @@ void ABaseController::AddGameLayout()
 
 void ABaseController::FocusGame()
 {
-	FInputModeGameOnly InputModeData;
-	SetInputMode(InputModeData);
-	SetShowMouseCursor(false);
+	if (UCommonUIActionRouterBase* ActionRouter = ULocalPlayer::GetSubsystem<UCommonUIActionRouterBase>(GetLocalPlayer()))
+	{
+		// 行内聊天等常驻非栈控件关闭时，通过 ActionRouter 恢复游戏输入并永久捕获鼠标，避免原生 SetInputMode 与 CommonUI 状态冲突
+		ActionRouter->SetActiveUIInputConfig(FUIInputConfig(
+			ECommonInputMode::Game,
+			EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown,
+			EMouseLockMode::LockOnCapture
+		));
+	}
 }
 
 void ABaseController::FocusUI()
 {
-	FInputModeUIOnly InputModeData;
-	SetInputMode(InputModeData);
-	SetShowMouseCursor(true);
+	if (UCommonUIActionRouterBase* ActionRouter = ULocalPlayer::GetSubsystem<UCommonUIActionRouterBase>(GetLocalPlayer()))
+	{
+		// 行内聊天等常驻非栈控件激活时，通过 ActionRouter 临时切到菜单输入并释放鼠标捕获、显示光标
+		ActionRouter->SetActiveUIInputConfig(FUIInputConfig(
+			ECommonInputMode::Menu,
+			EMouseCaptureMode::NoCapture,
+			EMouseLockMode::DoNotLock,
+			false
+		));
+	}
 }
 
 void ABaseController::SetPlayerSpectate()

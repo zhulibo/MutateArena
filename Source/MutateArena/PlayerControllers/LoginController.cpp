@@ -31,10 +31,6 @@ void ALoginController::AddLoginLayout()
 			LoginLayout->AddToViewport();
 			
 			LoginLayout->ActivateWidget();
-			
-			FInputModeUIOnly InputModeData;
-			SetInputMode(InputModeData);
-			SetShowMouseCursor(true);
 		}
 	}
 }

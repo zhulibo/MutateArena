@@ -14,6 +14,9 @@ class MUTATEARENA_API ULoginLayout : public ULayoutBase
 {
 	GENERATED_BODY()
 
+public:
+	ULoginLayout();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;

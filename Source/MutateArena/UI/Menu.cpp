@@ -24,6 +24,11 @@
 
 #define LOCTEXT_NAMESPACE "UMenu"
 
+UMenu::UMenu()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void UMenu::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

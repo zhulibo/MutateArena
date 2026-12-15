@@ -2,6 +2,7 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "MutateArena/Characters/MutantCharacter.h"
+#include "MutateArena/Characters/Components/MutantMeleeComponent.h"
 
 void UANS_MutantRightHandAttack::NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
 	float TotalDuration, const FAnimNotifyEventReference& EventReference)
@@ -12,7 +13,7 @@ void UANS_MutantRightHandAttack::NotifyBegin(USkeletalMeshComponent* MeshComp, U
 	{
 		if (MeshComp == MutantCharacter->GetVisibleMesh())
 		{
-			MutantCharacter->RightHandAttackBegin();
+			MutantCharacter->MutantMeleeComp->RightHandAttackBegin();
 		}
 	}
 }
@@ -32,7 +33,7 @@ void UANS_MutantRightHandAttack::NotifyEnd(USkeletalMeshComponent* MeshComp, UAn
 	{
 		if (MeshComp == MutantCharacter->GetVisibleMesh())
 		{
-			MutantCharacter->RightHandAttackEnd();
+			MutantCharacter->MutantMeleeComp->RightHandAttackEnd();
 		}
 	}
 }

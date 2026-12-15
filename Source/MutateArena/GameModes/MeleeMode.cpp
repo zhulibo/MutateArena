@@ -165,7 +165,7 @@ void AMeleeMode::OnPostLogin(AController* Controller)
 	}
 }
 
-void AMeleeMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+void AMeleeMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 	ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject)
 {
 	if (AttackerState && AttackerState != DamagedState)
@@ -186,7 +186,7 @@ void AMeleeMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* Dam
 		DamagedState->AddDeath();
 	}
 
-	TWeakObjectPtr<ACharacter> WeakChar(DamagedChar);
+	TWeakObjectPtr<ACharacter> WeakChar(Cast<ACharacter>(DamagedActor));
 	TWeakObjectPtr<AController> WeakController(DamagedController);
 	FTimerHandle RespawnTimerHandle;
 	GetWorldTimerManager().SetTimer(RespawnTimerHandle, [this, WeakChar, WeakController]()

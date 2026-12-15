@@ -16,6 +16,7 @@ public:
 	UCombatComponent();
 
 	friend class AHumanCharacter;
+	friend class ULoadoutComponent;
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void BeginPlay() override;

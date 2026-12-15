@@ -5,6 +5,7 @@
 #include "GameplayAbilitySpec.h"
 #include "TimerManager.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Characters/Components/LoadoutComponent.h"
 #include "Animation/AnimationAsset.h"
 #include "MutateArena/MutateArena.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -138,7 +139,7 @@ void AEquipment::OnAreaSphereOverlap(UPrimitiveComponent* OverlappedComponent, A
 			return;
 		}
 
-		OverlapHumanCharacter->GiveOverlappingEquipment(this);
+		OverlapHumanCharacter->LoadoutComp->GiveOverlappingEquipment(this);
 	}
 }
 

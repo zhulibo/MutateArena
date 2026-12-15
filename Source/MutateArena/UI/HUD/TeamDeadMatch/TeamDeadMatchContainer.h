@@ -1,13 +1,16 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "TeamDeadMatchContainer.generated.h"
 
 UCLASS()
-class MUTATEARENA_API UTeamDeadMatchContainer : public UCommonActivatableWidget
+class MUTATEARENA_API UTeamDeadMatchContainer : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UTeamDeadMatchContainer();
 
 protected:
 	virtual void NativeOnInitialized() override;

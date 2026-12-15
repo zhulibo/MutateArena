@@ -2,13 +2,17 @@
 
 #include "AbilitySystemComponent.h"
 #include "CommonTextBlock.h"
+#include "EnhancedInputSubsystems.h"
 #include "GameplayEffect.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/MutantCharacter.h"
+#include "MutateArena/Characters/Data/InputAsset.h"
 #include "MutateArena/PlayerControllers/MutationController.h"
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/UI/Common/CommonButton.h"
 #include "Components/HorizontalBox.h"
+#include "Engine/GameInstance.h"
+#include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/System/GameplayTags.h"
 
@@ -22,9 +26,14 @@ void UMutationMutant::NativeOnInitialized()
 		UISubsystem->OnSkillChange.AddUObject(this, &ThisClass::OnSkillChange);
 		UISubsystem->OnRageChange.AddUObject(this, &ThisClass::OnRageChange);
 		UISubsystem->OnLevelChange.AddUObject(this, &ThisClass::OnLevelChange);
+		UISubsystem->OnKeyBindingsChanged.AddUObject(this, &ThisClass::RefreshSkillKeyIcon);
 	}
 
-	SkillButton->OnClicked().AddUObject(this, &ThisClass::OnSkillButtonClicked);
+	if (UEnhancedInputLocalPlayerSubsystem* EISubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetOwningLocalPlayer()))
+	{
+		// 变身为突变体注入 IMC_Mutant 或重建按键映射时同步刷新技能键位图标
+		EISubsystem->ControlMappingsRebuiltDelegate.AddUniqueDynamic(this, &ThisClass::RefreshSkillKeyIcon);
+	}
 }
 
 void UMutationMutant::NativeDestruct()
@@ -35,6 +44,12 @@ void UMutationMutant::NativeDestruct()
 		UISubsystem->OnSkillChange.RemoveAll(this);
 		UISubsystem->OnRageChange.RemoveAll(this);
 		UISubsystem->OnLevelChange.RemoveAll(this);
+		UISubsystem->OnKeyBindingsChanged.RemoveAll(this);
+	}
+
+	if (UEnhancedInputLocalPlayerSubsystem* EISubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetOwningLocalPlayer()))
+	{
+		EISubsystem->ControlMappingsRebuiltDelegate.RemoveDynamic(this, &ThisClass::RefreshSkillKeyIcon);
 	}
 
 	Super::NativeDestruct();
@@ -43,6 +58,8 @@ void UMutationMutant::NativeDestruct()
 void UMutationMutant::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	RefreshSkillKeyIcon();
 	
 	// RageLabel->SetColorAndOpacity(Colors::Yellow);
 	// Rage->SetColorAndOpacity(Colors::Yellow);
@@ -99,11 +116,15 @@ void UMutationMutant::OnSkillChange(bool bIsReady)
 	}
 }
 
-// TODO 想要CommonUI配合增强输入来触发这个按键，但是不知道为什么增强输入无法触发这个按键
-// 技能逻辑通过增强输入的BindAction处理了，这个按钮现在只有显示作用，待把技能逻辑移到按钮点击上
-void UMutationMutant::OnSkillButtonClicked()
+void UMutationMutant::RefreshSkillKeyIcon()
 {
-	UE_LOG(LogTemp, Warning, TEXT("UMutationMutant::OnSkillButtonClicked"));
+	if (UAssetSubsystem* AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>())
+	{
+		if (AssetSubsystem->InputAsset && SkillButton)
+		{
+			SkillButton->RefreshEnhancedInputAction(AssetSubsystem->InputAsset->SkillAction);
+		}
+	}
 }
 
 void UMutationMutant::OnRageChange(float TempRage)

@@ -24,6 +24,7 @@
 #include "Engine/GameInstance.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/PlayerControllers/BaseController.h"
+#include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/Utils/LibraryNotify.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 
@@ -248,6 +249,11 @@ void UTabControl::SetDefault()
 			UserSettings->SaveSettings();
 			
 			CreateKeyBindingWidgets();
+
+			if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+			{
+				UISubsystem->OnKeyBindingsChanged.Broadcast();
+			}
 		}
 		else
 		{

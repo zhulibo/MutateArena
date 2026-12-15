@@ -5,6 +5,10 @@
 #include "AutoHostComponent.generated.h"
 
 struct FAIStimulus;
+class UStateTreeComponent;
+class UAIPerceptionComponent;
+class UAISenseConfig_Sight;
+class UAIPerceptionStimuliSourceComponent;
 
 UCLASS()
 class MUTATEARENA_API UAutoHostComponent : public UActorComponent
@@ -14,6 +18,14 @@ class MUTATEARENA_API UAutoHostComponent : public UActorComponent
 public:	
 	UAutoHostComponent();
 	
+	// 在角色构造函数中调用，配置 AFK 状态树与视觉感知组件默认值
+	static void SetupPerceptionComponents(
+		UStateTreeComponent* InStateTreeComp,
+		UAIPerceptionComponent* InAIPerceptionComp,
+		UAISenseConfig_Sight* InSightConfig,
+		UAIPerceptionStimuliSourceComponent* InStimuliSourceComp
+	);
+
 	virtual void BeginPlay() override;
 	
 	void StartAFKCheck();

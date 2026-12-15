@@ -18,20 +18,15 @@ class MUTATEARENA_API AMutantCharacter : public ABaseCharacter, public IInteract
 
 public:
 	AMutantCharacter(const FObjectInitializer& ObjectInitializer);
+
+	UPROPERTY(VisibleAnywhere)
+	class UMutantMeleeComponent* MutantMeleeComp;
 	
 	// 值由 AMutationMode::SpawnMutantCharacter 延迟生成时传入
 	UPROPERTY(Replicated)
 	EMutantName MutantName;
 	const UMutantAsset* GetMutantAsset();
 	virtual const UCharacterAsset* GetCharacterAsset() override;
-
-	float LastRepelTime = 0.f;
-	UPROPERTY()
-	float RepelCooldown = 0.2f;
-	void ApplySuppressionForce(FVector HitDirection, float PushStrength);
-	UFUNCTION(Client, Reliable)
-	void Client_PredictSuppressionForce(FVector HitDirection, float PushStrength);
-	void ExecuteRootMotionPush(FVector HitDirection, float PushStrength, float Duration);
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PostInitializeComponents() override;
@@ -85,47 +80,15 @@ public:
 	virtual void HeavyAttackButtonReleased(const FInputActionValue& Value);
 	UPROPERTY(Replicated)
 	bool bIsLightAttack = false;
-	UPROPERTY()
-	TArray<AActor*> RightHandHitEnemies;
-	UPROPERTY()
-	TArray<AActor*> LeftHandHitEnemies;
-	virtual void RightHandAttackBegin();
-	virtual void RightHandAttackEnd();
-	virtual void LeftHandAttackBegin();
-	virtual void LeftHandAttackEnd();
-	void ClearHitEnemies();
-protected:
-	bool bIsRightHandAttacking = false;
-	bool bIsLeftHandAttacking = false;
-	TMap<FName, FVector> RightHandPreviousSocketLocations;
-	TMap<FName, FVector> LeftHandPreviousSocketLocations;
-	FCollisionObjectQueryParams MutantObjectQueryParams;
-	void SetMutantTraceObjectTypes();
-	// 统一处理手的扫掠
-	void PerformHandTrace(const TArray<FName>& TraceSockets, TMap<FName, FVector>& PreviousSocketLocations, bool bIsRightHand);
-	// 处理检测击中
-	void ProcessMutantHit(const FHitResult& HitResult, const FVector& TraceDirection, bool bIsRightHand);
-	// 播放击中墙体/静态物体的贴花与音效
-	void SpawnHitWallEffects(const FHitResult& HitResult, const FVector& TraceDirection);
-	// 记录单次右手挥击中是否已经击中过墙壁
-	bool bRightHandHasHitWall = false;
-	// 记录单次左手挥击中是否已经击中过墙壁
-	bool bLeftHandHasHitWall = false;
 	
-public:
 	UFUNCTION(Server, Reliable)
 	void ServerApplyDamage(AActor* OtherActor, float Damage);
 	virtual void ServerApplyDamage_Implementation(AActor* OtherActor, float Damage);
-protected:
-	UFUNCTION()
-	virtual void DropBlood(USkeletalMeshComponent* MeshComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, float Damage, const FHitResult& TraceHitResult);
 
-public:
 	virtual void OnDead() override;
 	UPROPERTY(Replicated)
 	bool bKilledByMelee = false;
 
-public:
 	UFUNCTION(Server, Reliable)
 	void ServerSelectMutant(EMutantName TempMutantName);
 

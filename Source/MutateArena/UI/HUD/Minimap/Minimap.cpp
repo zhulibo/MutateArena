@@ -5,9 +5,52 @@
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Characters/Components/MinimapComponent.h"
+#include "MutateArena/Maps/Environment/EnvironmentManager.h"
+#include "MutateArena/System/GameplayTags.h"
+
+namespace
+{
+	// 根据小地图相机倾角、臂长与 FOV 计算中心到小地图四角在水平面上的最大世界距离
+	float CalcMaxCornerWorldDist()
+	{
+		const FRotationMatrix CamMat(FRotator(MinimapConstants::Pitch, 0.f, 0.f));
+		const FVector CamForward = CamMat.GetUnitAxis(EAxis::X);
+		const FVector CamRight = CamMat.GetUnitAxis(EAxis::Y);
+		const FVector CamUp = CamMat.GetUnitAxis(EAxis::Z);
+		const FVector CamLoc = -CamForward * MinimapConstants::ArmLength;
+		const float TanHalfFOV = FMath::Tan(FMath::DegreesToRadians(MinimapConstants::FOV * 0.5f));
+
+		float MaxDistSq = 0.f;
+		// 左右对称，仅需计算上下两个角落射线与玩家所在水平面（Z = 0）的交点
+		for (const float SignZ : {-1.f, 1.f})
+		{
+			const FVector RayDir = CamForward + CamRight * TanHalfFOV + CamUp * (SignZ * TanHalfFOV);
+			if (RayDir.Z < -KINDA_SMALL_NUMBER)
+			{
+				const float T = -CamLoc.Z / RayDir.Z;
+				const FVector HitPoint = CamLoc + RayDir * T;
+				MaxDistSq = FMath::Max(MaxDistSq, HitPoint.SizeSquared2D());
+			}
+		}
+		return FMath::Sqrt(MaxDistSq);
+	}
+}
+
+void UMinimap::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+
+	if (MinimapSizeBox)
+	{
+		MinimapSizeBox->SetWidthOverride(MinimapConstants::UISize);
+		MinimapSizeBox->SetHeightOverride(MinimapConstants::UISize);
+	}
+}
 
 void UMinimap::NativeOnInitialized()
 {
@@ -55,7 +98,7 @@ void UMinimap::UpdateTeammateIcons()
 			{
 				CanvasSlot->SetAnchors(FAnchors(0.5f, 0.5f));
 				CanvasSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-				CanvasSlot->SetSize(FVector2D(40.f, 40.f));
+				CanvasSlot->SetSize(FVector2D(MinimapConstants::IconSize, MinimapConstants::IconSize));
 				CanvasSlot->SetPosition(FVector2D(0.f, 0.f));
 			}
 			LocalPlayerIcon->UpdateIconAppearance(true, Colors::Blue);
@@ -84,7 +127,7 @@ void UMinimap::UpdateTeammateIcons()
 				{
 					CanvasSlot->SetAnchors(FAnchors(0.5f, 0.5f));
 					CanvasSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-					CanvasSlot->SetSize(FVector2D(40.f, 40.f));
+					CanvasSlot->SetSize(FVector2D(MinimapConstants::IconSize, MinimapConstants::IconSize));
 					CanvasSlot->SetPosition(FVector2D(0.f, 0.f));
 				}
 				TeammateIconMap.Add(PS, NewIcon);
@@ -125,7 +168,7 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		bIsLocalAlive = !LocalChar->bIsDead;
 		if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(LocalChar))
 		{
-			bIsLocalImmune = HumanChar->bIsImmune;
+			bIsLocalImmune = HumanChar->IsImmune();
 		}
 	}
 
@@ -165,12 +208,33 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		}
 	}
 
+	// 雾天隐藏其他玩家图标，仅保留本地玩家自身图标
+	if (ABaseGameState* BaseGameState = GetWorld()->GetGameState<ABaseGameState>())
+	{
+		if (BaseGameState->EnvironmentManager && BaseGameState->EnvironmentManager->IsEnvironmentActive(TAG_STATE_ENV_FOG))
+		{
+			for (const auto& Pair : TeammateIconMap)
+			{
+				if (Pair.Value)
+				{
+					Pair.Value->SetVisibility(ESlateVisibility::Hidden);
+				}
+			}
+			return;
+		}
+	}
+
 	// 小地图数学计算常量
-	constexpr float OrthoWidth = GameConstants::MinimapOrthoWidth;
-	constexpr float WorldHalfSize = OrthoWidth * 0.5f;
-	constexpr float UIMapHalfSize = 110.f; // 220.f / 2.f 必须为UI尺寸的一半
-	constexpr float MapScale = UIMapHalfSize / WorldHalfSize;
-	constexpr float MaxDistanceSq = FMath::Square(WorldHalfSize * 1.415f); // 预计算最大剔除距离的平方
+	constexpr float UIMapHalfSize = MinimapConstants::UISize * 0.5f;
+	static const float MaxWorldDistSq = FMath::Square(CalcMaxCornerWorldDist() * MinimapConstants::EdgeClampRadiusScale);
+	const float TanHalfFOV = FMath::Tan(FMath::DegreesToRadians(MinimapConstants::FOV * 0.5f));
+
+	// 按小地图相机倾角与臂长构建透视投影基向量和相机世界坐标
+	const FRotationMatrix MinimapCamMat(FRotator(MinimapConstants::Pitch, SelfRot.Yaw, 0.f));
+	const FVector CamForward = MinimapCamMat.GetUnitAxis(EAxis::X);
+	const FVector CamRight = MinimapCamMat.GetUnitAxis(EAxis::Y);
+	const FVector CamUp = MinimapCamMat.GetUnitAxis(EAxis::Z);
+	const FVector CamLoc = SelfLoc - CamForward * MinimapConstants::ArmLength;
 
 	// 遍历更新队友图标
 	for (auto It = TeammateIconMap.CreateIterator(); It; ++It)
@@ -190,7 +254,7 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			bIsTeammateAlive = !TeammateChar->bIsDead;
 			if (AHumanCharacter* HumanTeammate = Cast<AHumanCharacter>(TeammateChar))
 			{
-				bIsTeammateImmune = HumanTeammate->bIsImmune;
+				bIsTeammateImmune = HumanTeammate->IsImmune();
 			}
 		}
 
@@ -200,16 +264,38 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			continue;
 		}
 
-		// 距离与相对位置计算
-		FVector RelativeLoc = TeammatePawn->GetActorLocation() - SelfLoc;
-		const bool bSameFloor = FMath::Abs(RelativeLoc.Z) <= 250.0f;
-		RelativeLoc.Z = 0.0f; // 抹平Z轴计算2D距离
-
-		// 先判断是否超出范围，超出直接隐藏，免去后续UI更新逻辑
-		if (RelativeLoc.SizeSquared2D() > MaxDistanceSq)
+		// 距离与相对位置计算（先按中心到最远角的水平世界距离倍率剔除，再做相机透视投影）
+		const FVector TeammateLoc = TeammatePawn->GetActorLocation();
+		if (FVector::DistSquared2D(TeammateLoc, SelfLoc) > MaxWorldDistSq)
 		{
 			Icon->SetVisibility(ESlateVisibility::Hidden);
 			continue;
+		}
+
+		const bool bSameFloor = FMath::Abs(TeammateLoc.Z - SelfLoc.Z) <= MinimapConstants::SameFloorHeightDiff;
+
+		FVector2D UIPos;
+		const FVector CamToTarget = TeammateLoc - CamLoc;
+		const float Depth = FVector::DotProduct(CamToTarget, CamForward);
+		if (Depth <= 1.f)
+		{
+			// 处于有效距离内但落在相机背面时，按水平相对方向推到小地图外侧，由下方边框 Clamp 停靠边缘
+			const FVector LocalRel = SelfRot.UnrotateVector(TeammateLoc - SelfLoc);
+			FVector2D Dir2D(LocalRel.Y, -LocalRel.X);
+			if (!Dir2D.Normalize())
+			{
+				Dir2D = FVector2D(0.f, 1.f);
+			}
+			UIPos = Dir2D * (UIMapHalfSize * 2.f);
+		}
+		else
+		{
+			// 透视投影到小地图 UI 空间（UMG 的 Y 轴向下，对 CamUp 取反）
+			const float InvHalfExtent = 1.f / (Depth * TanHalfFOV);
+			UIPos = FVector2D(
+				FVector::DotProduct(CamToTarget, CamRight) * InvHalfExtent * UIMapHalfSize,
+				-FVector::DotProduct(CamToTarget, CamUp) * InvHalfExtent * UIMapHalfSize
+			);
 		}
 
 		Icon->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -217,10 +303,6 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		// 更新颜色与外观
 		const FLinearColor TargetColor = bIsTeammateImmune ? Colors::Yellow : ((PS->Team == LocalPS->Team) ? Colors::Blue : Colors::Red);
 		Icon->UpdateIconAppearance(bSameFloor, TargetColor);
-
-		// 计算UI空间坐标与旋转映射
-		const FVector LocalRelativeLoc = SelfRot.UnrotateVector(RelativeLoc);
-		FVector2D UIPos(LocalRelativeLoc.Y * MapScale, -LocalRelativeLoc.X * MapScale);
 
 		// 限制在小地图边框内
 		const float MaxAbsPos = FMath::Max(FMath::Abs(UIPos.X), FMath::Abs(UIPos.Y));

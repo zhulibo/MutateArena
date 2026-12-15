@@ -4,8 +4,9 @@
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
-#include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/Abilities/MAGameplayEffectContext.h"
 #include "MutateArena/GameModes/BaseMode.h"
+#include "MutateArena/Interfaces/CombatTarget.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/GameplayTags.h"
 #include "Net/UnrealNetwork.h"
@@ -72,26 +73,38 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 {
 	Super::PostGameplayEffectExecute(Data);
 
+	// 统一伤害结算入口：仅拦截瞬时/周期 GE 写入的 Damage 元属性
 	if (Data.EvaluatedData.Attribute == GetDamageAttribute())
 	{
-		const float RawDamage = GetDamage();
-		// 立即清零元属性，防止后续周期性执行累加
+		// 1. 取出已由 Execution 计算好的最终伤害并立即清零（对 Modifier 类周期性 GE 同样保持整数扣血）
+		const float FinalDamage = FMath::RoundToFloat(GetDamage());
 		SetDamage(0.f);
-		if (RawDamage <= 0.f) return;
+		if (FinalDamage <= 0.f) return;
 
+		// 仅在服务端权威执行，且拦截已死亡目标（防同帧多发弹丸/持续伤害重复触发死亡与计分）
 		UAbilitySystemComponent* TargetASC = GetOwningAbilitySystemComponent();
-		ABaseCharacter* DamagedChar = TargetASC ? Cast<ABaseCharacter>(TargetASC->GetAvatarActor()) : nullptr;
-		if (!DamagedChar || !DamagedChar->HasAuthority()) return;
+		AActor* TargetActor = TargetASC ? TargetASC->GetAvatarActor() : nullptr;
+		ICombatTarget* CombatTarget = Cast<ICombatTarget>(TargetActor);
+		if (!TargetActor || !CombatTarget || !TargetActor->HasAuthority()) return;
+		if (CombatTarget->IsCombatTargetDead() || TargetASC->HasMatchingGameplayTag(TAG_STATE_DEAD)) return;
 
-		// 防止同帧多发弹丸或持续伤害重复触发死亡与计分
-		if (DamagedChar->bIsDead || TargetASC->HasMatchingGameplayTag(TAG_STATE_DEAD)) return;
-
+		// 2. 提取攻击上下文与归属
 		const FGameplayEffectContextHandle& Context = Data.EffectSpec.GetContext();
-		AActor* InstigatorActor = Context.GetOriginalInstigator();
-		AActor* DamageCauser = Context.GetEffectCauser();
-		UObject* SourceObject = Context.GetSourceObject();
+		AActor* InstigatorActor = Context.GetOriginalInstigator(); // 伤害发起者（可能是 PlayerState、Pawn 或环境 Actor）
+		AActor* DamageCauser = Context.GetEffectCauser();          // 直接致伤载体（子弹、手雷、刀、突变体等）
+		UObject* SourceObject = Context.GetSourceObject();         // 源武器/装备对象（供击杀日志查询显示名称）
 
-		ABasePlayerState* DamagedState = DamagedChar->GetPlayerState<ABasePlayerState>();
+		ABasePlayerState* DamagedState = nullptr;
+		if (const APawn* TargetPawn = Cast<APawn>(TargetActor))
+		{
+			DamagedState = TargetPawn->GetPlayerState<ABasePlayerState>();
+		}
+		if (!DamagedState)
+		{
+			DamagedState = Cast<ABasePlayerState>(TargetASC->GetOwnerActor());
+		}
+
+		// 优先直接转 PlayerState（ULibraryCombat 传入，防攻击者死亡或换角色后归属丢失），再兜底 Pawn 与 Controller；环境伤害为 nullptr
 		ABasePlayerState* AttackerState = Cast<ABasePlayerState>(InstigatorActor);
 		if (!AttackerState && InstigatorActor)
 		{
@@ -105,27 +118,16 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 			}
 		}
 
+		// 读取伤害类型标签（如 Damage.Equipment.Weapon / Damage.Melee / Damage.Fall 等）
 		FGameplayTagContainer DamageTags;
 		Data.EffectSpec.GetAllAssetTags(DamageTags);
 
-		// 统一计算减伤倍率、DNA 抗性与游戏模式倍率
-		float ModifiedDamage = RawDamage * GetDamageReceivedMul();
-		if (DamageTags.HasTag(TAG_DAMAGE_FALL) && TargetASC->HasMatchingGameplayTag(TAG_STATE_DNA_HighBoneDensity))
-		{
-			ModifiedDamage *= 0.4f;
-		}
+		// 读取未乘模式/抗性倍率的原始基础伤害，供击退冲量与怒气计算使用
+		const float RawDamage = Data.EffectSpec.GetSetByCallerMagnitude(TAG_DATA_DAMAGE, false, FinalDamage);
 
-		ABaseMode* BaseMode = DamagedChar->GetWorld()->GetAuthGameMode<ABaseMode>();
-		if (BaseMode)
-		{
-			ModifiedDamage = BaseMode->ModifyDamage(DamagedChar, ModifiedDamage, DamageTags);
-		}
-
-		ModifiedDamage = FMath::RoundToFloat(ModifiedDamage);
-		if (ModifiedDamage <= 0.f) return;
-
+		// 3. 扣减血量并立即推送网络更新（TakenDamage 为实际扣血量，用于伤害统计）
 		const float OldHealth = GetHealth();
-		const float TakenDamage = FMath::Clamp(ModifiedDamage, 0.f, OldHealth);
+		const float TakenDamage = FMath::Clamp(FinalDamage, 0.f, OldHealth);
 		const float NewHealth = OldHealth - TakenDamage;
 		SetHealth(NewHealth);
 
@@ -134,31 +136,42 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 			DamagedState->ForceNetUpdate();
 		}
 
-		const FVector CauserLoc = DamageCauser ? DamageCauser->GetActorLocation() : DamagedChar->GetActorLocation();
-		DamagedChar->NotifyHurt(TakenDamage, CauserLoc);
-
-		if (BaseMode)
+		// 在 OnCharacterDamaged / HandleCombatDeath 可能销毁或解除控制前先缓存 Controller
+		AController* DamagedController = nullptr;
+		if (const APawn* TargetPawn = Cast<APawn>(TargetActor))
 		{
-			BaseMode->OnCharacterDamaged(DamagedChar, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
+			DamagedController = TargetPawn->GetController();
 		}
 
-		if (NewHealth <= 0.f)
+		// 4. 触发受击者 1P 屏幕血迹与游戏模式受伤逻辑（加分、加怒气、击退、感染等）
+		const FVector CauserLoc = DamageCauser ? DamageCauser->GetActorLocation() : TargetActor->GetActorLocation();
+		CombatTarget->NotifyCombatHurt(TakenDamage, CauserLoc);
+
+		ABaseMode* BaseMode = TargetActor->GetWorld()->GetAuthGameMode<ABaseMode>();
+		if (BaseMode)
+		{
+			BaseMode->OnCharacterDamaged(TargetActor, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
+		}
+
+		// 5. 血量归零且未被 OnCharacterDamaged（如感染突变）处理死亡时，触发死亡与模式击杀结算
+		if (NewHealth <= 0.f && !CombatTarget->IsCombatTargetDead())
 		{
 			FVector HitLocation = FVector::ZeroVector;
 			FVector HitDirection = FVector::ZeroVector;
 			if (const FHitResult* HitResult = Context.GetHitResult())
 			{
 				HitLocation = HitResult->ImpactPoint;
-				HitDirection = (FVector(HitResult->TraceEnd) - FVector(HitResult->TraceStart)).GetSafeNormal();
+			}
+			if (const FMAGameplayEffectContext* MAContext = FMAGameplayEffectContext::ExtractEffectContext(Context))
+			{
+				HitDirection = MAContext->GetShotDirection();
 			}
 
-			// 在 Die() 可能解除控制关系前先缓存 Controller 供模式后续复活/突变使用
-			AController* DamagedController = DamagedChar->GetController();
-			DamagedChar->Die(HitLocation, HitDirection);
+			CombatTarget->HandleCombatDeath(HitLocation, HitDirection);
 
 			if (BaseMode)
 			{
-				BaseMode->OnCharacterKilled(DamagedChar, DamagedController, DamagedState, AttackerState, DamageTags, DamageCauser, SourceObject);
+				BaseMode->OnCharacterKilled(TargetActor, DamagedController, DamagedState, AttackerState, DamageTags, DamageCauser, SourceObject);
 			}
 		}
 	}

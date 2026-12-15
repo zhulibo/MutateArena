@@ -22,15 +22,14 @@
 
 #define LOCTEXT_NAMESPACE "UPauseMenu"
 
+UPauseMenu::UPauseMenu()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void UPauseMenu::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	
-	OnActivated().AddWeakLambda(this, [this]() {
-		bWantToBack = true;
-	});
-
-	OnDeactivated().AddUObject(this, &ThisClass::OnDeactivatedInternal);
 
 	LoadoutSelectButton->ButtonText->SetText(LOCTEXT("Loadout", "Loadout"));
 	LoadoutSelectButton->OnClicked().AddUObject(this, &ThisClass::OnLoadoutSelectClicked);
@@ -54,29 +53,11 @@ UWidget* UPauseMenu::NativeGetDesiredFocusTarget() const
 	return LoadoutSelectButton;
 }
 
-void UPauseMenu::OnDeactivatedInternal()
-{
-	// 进入二级菜单时不需要FocusGame
-	if (!bWantToBack)
-	{
-		return;
-	}
-
-	// 返回游戏时FocusGame
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(GetOwningPlayer());
-	if (BaseController)
-	{
-		BaseController->FocusGame();
-	}
-}
-
 void UPauseMenu::OnLoadoutSelectClicked()
 {
 	if (UISubsystem == nullptr) UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
 	if (UISubsystem)
 	{
-		bWantToBack = false;
-		
 		if (auto Layer = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU))
 		{
 			Layer->AddWidget(LoadoutSelectClass);
@@ -89,8 +70,6 @@ void UPauseMenu::OnMutantSelectButtonClicked()
 	if (UISubsystem == nullptr) UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
 	if (UISubsystem)
 	{
-		bWantToBack = false;
-		
 		if (auto Layer = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU))
 		{
 			Layer->AddWidget(MutantSelectClass);
@@ -103,8 +82,6 @@ void UPauseMenu::OnSettingButtonClicked()
 	if (UISubsystem == nullptr) UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
 	if (UISubsystem)
 	{
-		bWantToBack = false;
-		
 		if (auto Layer = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU))
 		{
 			Layer->AddWidget(SettingClass);

@@ -33,7 +33,8 @@ protected:
 	UCommonTextBlock* SkillCD;
 	bool bIsSkillReady = false;
 	void OnSkillChange(bool bIsShow);
-	void OnSkillButtonClicked();
+	UFUNCTION()
+	void RefreshSkillKeyIcon();
 
 	UPROPERTY(meta = (BindWidget))
 	UCommonTextBlock* Rage;

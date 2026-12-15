@@ -2,11 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "LayoutBase.generated.h"
 
 UCLASS()
-class MUTATEARENA_API ULayoutBase : public UCommonActivatableWidget
+class MUTATEARENA_API ULayoutBase : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
 

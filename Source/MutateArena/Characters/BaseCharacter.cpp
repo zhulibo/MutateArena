@@ -7,13 +7,9 @@
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
-#include "Kismet/GameplayStatics.h"
-#include "Engine/DamageEvents.h"
-#include "MetaSoundSource.h"
 #include "CommonInputSubsystem.h"
-#include "TimerManager.h"
 #include "MutateArena/Abilities/AttributeSetBase.h"
-#include "MutateArena/Abilities/GA_Death.h"
+#include "MutateArena/Abilities/Characters/GA_Death.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/Utils/LibraryCombat.h"
@@ -22,10 +18,13 @@
 #include "Camera/CameraComponent.h"
 #include "Components/AutoHostComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Components/DecalComponent.h"
+#include "Components/CommunicationComponent.h"
+#include "Components/FootstepComponent.h"
 #include "Components/InteractorComponent.h"
 #include "Components/MAMovementComponent.h"
+#include "Components/MinimapComponent.h"
 #include "Components/OverheadWidget.h"
+#include "Components/ScreenEffectComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Data/CharacterAsset.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -35,23 +34,16 @@
 #include "Components/StateTreeComponent.h"
 #include "Data/DNAAsset2.h"
 #include "Engine/GameInstance.h"
-#include "Materials/MaterialInstanceDynamic.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialParameterCollectionInstance.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "MutateArena/GameStates/BaseGameState.h"
-#include "MutateArena/Assets/Data/CommonAsset.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
-#include "MutateArena/Maps/WaterPool.h"
 #include "MutateArena/System/DevSetting.h"
 #include "MutateArena/System/Storage/SaveGameLoadout.h"
 #include "MutateArena/System/GameplayTags.h"
-#include "MutateArena/UI/TextChat/TextChat.h"
 #include "Net/UnrealNetwork.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AIPerceptionStimuliSourceComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
-#include "Perception/AISense_Sight.h"
-#include "MutateArena/System/DataAssetManager.h"
 
 #define LOCTEXT_NAMESPACE "ABaseCharacter"
 
@@ -114,52 +106,23 @@ ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer)
 	InteractorComp = CreateDefaultSubobject<UInteractorComponent>(TEXT("InteractorComponent"));
 
 	StateTreeComp = CreateDefaultSubobject<UStateTreeComponent>(TEXT("StateTreeComponent"));
-	StateTreeComp->SetStartLogicAutomatically(false);
-
 	AIPerceptionComp = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerceptionComponent"));
-	AIPerceptionComp->SetAutoActivate(false);
 	SightConfig = CreateDefaultSubobject<UAISenseConfig_Sight>(TEXT("SightConfig"));
-	SightConfig->SightRadius = 2000.0f; // 视野半径
-	SightConfig->LoseSightRadius = 2200.0f; // 丢失视野半径
-	SightConfig->PeripheralVisionAngleDegrees = 90.0f; // 视角(90度，即前方180度范围)
-	SightConfig->SetMaxAge(3.0f); // 记忆时间 (目标消失5秒后忘记)
-	// 让感知系统能检测所有阵营（因为默认只能检测"敌人"，而PlayerController没有默认的TeamID逻辑，可能需实现队伍接口）
-	SightConfig->DetectionByAffiliation.bDetectEnemies = true;
-	SightConfig->DetectionByAffiliation.bDetectNeutrals = true;
-	SightConfig->DetectionByAffiliation.bDetectFriendlies = true;
-	AIPerceptionComp->ConfigureSense(*SightConfig);
-	AIPerceptionComp->SetDominantSense(SightConfig->GetSenseImplementation());
-
 	StimuliSourceComp = CreateDefaultSubobject<UAIPerceptionStimuliSourceComponent>(TEXT("StimuliSourceComponent"));
-	StimuliSourceComp->RegisterForSense(UAISense_Sight::StaticClass());
-	StimuliSourceComp->RegisterWithPerceptionSystem();
-
+	UAutoHostComponent::SetupPerceptionComponents(StateTreeComp, AIPerceptionComp, SightConfig, StimuliSourceComp);
 	AutoHostComp = CreateDefaultSubobject<UAutoHostComponent>(TEXT("AutoHostComponent"));
+
+	FootstepComp = CreateDefaultSubobject<UFootstepComponent>(TEXT("FootstepComponent"));
+	ScreenEffectComp = CreateDefaultSubobject<UScreenEffectComponent>(TEXT("ScreenEffectComponent"));
+	CommunicationComp = CreateDefaultSubobject<UCommunicationComponent>(TEXT("CommunicationComponent"));
 
 	// 小地图
 	MinimapBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("MinimapBoom"));
 	MinimapBoom->SetupAttachment(GetCapsuleComponent()); // 挂载到胶囊体上，避免受角色动画影响
-	MinimapBoom->SetRelativeRotation(FRotator(-90.f, 0.f, 0.f)); // 绝对俯视视角
-	MinimapBoom->TargetArmLength = GameConstants::MapMaxHeight; // 小地图相机高度 如果相机使用正交投影此值只影响z轴位置
-	MinimapBoom->bDoCollisionTest = false; // 必须关闭，防止碰到天花板相机拉近
-	MinimapBoom->bInheritPitch = false;
-	MinimapBoom->bInheritRoll = false;
-	MinimapBoom->bInheritYaw = true; // 如果设为 true，小地图会随着玩家视角旋转；如果设为 false，小地图固定上北下南
-
 	MinimapCapture = CreateDefaultSubobject<USceneCaptureComponent2D>(TEXT("MinimapCapture"));
 	MinimapCapture->SetupAttachment(MinimapBoom, USpringArmComponent::SocketName);
-	MinimapCapture->ProjectionType = ECameraProjectionMode::Orthographic; // 小地图使用正交投影
-	MinimapCapture->OrthoWidth = GameConstants::MinimapOrthoWidth; // 捕获的范围宽度（视需求调整）
-	MinimapCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR; // LDR 颜色直接给 UI 用最好
-	MinimapCapture->bCaptureEveryFrame = false;
-	MinimapCapture->bCaptureOnMovement = false;
-	MinimapCapture->ShowFlags.SetLighting(false);
-	MinimapCapture->ShowFlags.SetDynamicShadows(false);
-	MinimapCapture->ShowFlags.SetPostProcessing(true);
-	MinimapCapture->ShowFlags.SetAtmosphere(false);
-	MinimapCapture->ShowFlags.SetFog(false);
-	MinimapCapture->ShowFlags.SetParticles(false);
-	MinimapCapture->ShowFlags.SetSkeletalMeshes(false);
+	UMinimapComponent::SetupCaptureComponents(MinimapBoom, MinimapCapture);
+	MinimapComp = CreateDefaultSubobject<UMinimapComponent>(TEXT("MinimapComponent"));
 }
 
 void ABaseCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -195,9 +158,6 @@ void ABaseCharacter::BeginPlay()
 		Mesh3P->SetCollisionResponseToChannel(ECollisionChannel::ECC_Camera, ECollisionResponse::ECR_Ignore);
 		Mesh3P->SetCollisionResponseToChannel(ECC::Projectile, ECollisionResponse::ECR_Overlap);
 	}
-
-	GetCapsuleComponent()->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnLadderBeginOverlap);
-	GetCapsuleComponent()->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnLadderEndOverlap);
 
 	// 监听输入设备类型改变
 	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetWorld()->GetFirstLocalPlayerFromController()))
@@ -273,7 +233,6 @@ void ABaseCharacter::Tick(float DeltaSeconds)
 	CalcAimPitch();
 	UpdateFirstPersonPitch(DeltaSeconds);
 	UpdateEyeHeightOffset(DeltaSeconds);
-	UpdateHurtEffect(DeltaSeconds);
 
 #if WITH_EDITOR
 	if (IsLocallyControlled())
@@ -352,44 +311,21 @@ void ABaseCharacter::PollInit_ControllerAndPSAndTeam()
 
 void ABaseCharacter::OnLocallyControllerReady()
 {
-	// 只有本地激活感知
-	AIPerceptionComp->Activate(true);
+	// 统一从公共资产绑定 RenderTarget，避免各角色蓝图漏配
+	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+	if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
+	{
+		SceneCapture->TextureTarget = AssetSubsystem->CharacterCommonAsset->RT_Flashbang;
+		MinimapCapture->TextureTarget = AssetSubsystem->CharacterCommonAsset->RT_Minimap;
+	}
 
-	// 检测挂机
+	// 检测挂机并激活本地感知
 	if (AutoHostComp)
 	{
 		AutoHostComp->StartAFKCheck();
 	}
 
-	// 多个客户端 PIE 时，RenderTarget渲染到了同一张图上，造成多张图来回切换闪烁（Standalone和打包版正常），开发阶段保持常闭
-	bool bShowMiniMap = true;
-
-#if WITH_EDITOR
-	if (GetWorld()->WorldType == EWorldType::PIE)
-	{
-		bShowMiniMap = GetDefault<UDevSetting>()->bShowMiniMap;
-	}
-#endif
-
-	if (bShowMiniMap)
-	{
-		if (MinimapCapture)
-		{
-			// TODO 每帧开启会导致骨骼网格体开启了Nanite的角色没有动画
-			// MinimapCapture->bCaptureEveryFrame = true;
-
-			MinimapCapture->bAlwaysPersistRenderingState = true; // 保留通道信息
-			GetWorldTimerManager().SetTimer(MinimapUpdateTimer, this, &ABaseCharacter::UpdateMinimapCapture, 0.05f, true);
-		}
-	}
-}
-
-void ABaseCharacter::UpdateMinimapCapture()
-{
-	if (MinimapCapture)
-	{
-		MinimapCapture->CaptureScene();
-	}
+	MinimapComp->StartCapture();
 }
 
 // 计算俯仰
@@ -542,8 +478,6 @@ void ABaseCharacter::Destroyed()
 		{
 			PlayerSubsystem->SetIsDead();
 		}
-
-		GetWorldTimerManager().ClearTimer(MinimapUpdateTimer);
 	}
 
 	Super::Destroyed();
@@ -600,7 +534,7 @@ void ABaseCharacter::OnASCInit()
 		ASC->GetGameplayAttributeValueChangeDelegate(AttributeSetBase->GetJumpZVelocityAttribute()).AddUObject(this, &ThisClass::OnJumpZVelocityChanged);
 		ASC->GetGameplayAttributeValueChangeDelegate(AttributeSetBase->GetMaxWalkSpeedAttribute()).AddUObject(this, &ThisClass::OnMaxWalkSpeedChanged);
 
-		ASC->RegisterGameplayTagEvent(TAG_STATE_DNA_EnhancedVision, EGameplayTagEventType::NewOrRemoved).AddUObject(this, &ThisClass::OnEnhancedVisionTagChanged);
+		ASC->RegisterGameplayTagEvent(TAG_STATE_DNA_EnhancedVision, EGameplayTagEventType::NewOrRemoved).AddUObject(ScreenEffectComp, &UScreenEffectComponent::OnEnhancedVisionTagChanged);
 
 		// 若属性已就绪（如客机 PlayerState 先同步到达，或重生时移速未变不再触发回调），主动同步一次移速
 		if (AttributeSetBase && AttributeSetBase->MaxWalkSpeed.GetBaseValue() > 0.f)
@@ -645,21 +579,6 @@ void ABaseCharacter::OnASCInit()
 	}
 }
 
-// EnhancedVision能看穿迷幕
-void ABaseCharacter::OnEnhancedVisionTagChanged(FGameplayTag GameplayTag, int NewCount)
-{
-	if (!IsLocallyControlled()) return;
-
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset && AssetSubsystem->CharacterCommonAsset->MPC_EnhancedVision)
-	{
-		if (UMaterialParameterCollectionInstance* MPCI = GetWorld()->GetParameterCollectionInstance(AssetSubsystem->CharacterCommonAsset->MPC_EnhancedVision))
-		{
-			MPCI->SetScalarParameterValue(TEXT("OpacityMul"), NewCount > 0 ? 0.9f : 1.0f);
-		}
-	}
-}
-
 UAbilitySystemComponent* ABaseCharacter::GetAbilitySystemComponent() const
 {
 	return ASC;
@@ -672,7 +591,7 @@ void ABaseCharacter::HandleGameplayCue(UObject* Self, FGameplayTag GameplayCueTa
 		// 远端主控客户端已在 Landed() 本地立即播放，避免重复
 		if (HasAuthority() || !IsLocallyControlled())
 		{
-			LocalPlayOuchSound();
+			FootstepComp->PlayOuchSound();
 		}
 	}
 
@@ -728,26 +647,9 @@ void ABaseCharacter::Move(const FInputActionValue& Value)
 {
 	FVector2D AxisVector = Value.Get<FVector2D>();
 
-	if (MovementComp && MovementComp->MovementMode == MOVE_Custom && MovementComp->CustomMovementMode == CMOVE_Ladder)
+	if (MovementComp && MovementComp->IsOnLadder())
 	{
-		// 【梯子移动】：将 Y 轴的输入（W和S键）转换为世界坐标的 Z 轴 (UpVector)
-		AddMovementInput(FVector::UpVector, AxisVector.Y);
-
-		// 利用梯子自身的右方向，而不是玩家的右方向
-		if (CurrentLadder)
-		{
-			FVector PlayerRight = GetActorRightVector();
-			FVector LadderRight = CurrentLadder->GetActorRightVector();
-
-			// 点乘判断：如果梯子的右方向和玩家视角的右边相反（夹角大于90度），就把向量反转
-			// 这保证了无论梯子怎么摆放，你按 D 键永远是往你屏幕的右边走
-			if (FVector::DotProduct(PlayerRight, LadderRight) < 0.0f)
-			{
-				LadderRight = -LadderRight;
-			}
-
-			AddMovementInput(LadderRight, AxisVector.X);
-		}
+		MovementComp->AddLadderMovementInput(AxisVector);
 	}
 	else
 	{
@@ -786,13 +688,9 @@ void ABaseCharacter::JumpButtonPressed(const FInputActionValue& Value)
 	if (!MovementComp) return;
     
 	// 梯子攀爬时按跳跃键
-	if (MovementComp->MovementMode == MOVE_Custom && MovementComp->CustomMovementMode == CMOVE_Ladder)
+	if (MovementComp->IsOnLadder())
 	{
-		ExitLadderAndJump();
-		if (!HasAuthority())
-		{
-			Server_JumpOffLadder();
-		}
+		MovementComp->JumpOffLadder();
 		return;
 	}
 
@@ -853,6 +751,23 @@ void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection
 	OnDead();
 }
 
+void ABaseCharacter::NotifyCombatHurt(float TakenDamage, const FVector& CauserLocation)
+{
+	ScreenEffectComp->NotifyHurt(TakenDamage, CauserLocation);
+}
+
+void ABaseCharacter::HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection)
+{
+	Die(HitLocation, HitDirection);
+}
+
+float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	// 角色受击应统一走 ULibraryCombat / GAS，命中此断言说明有新增伤害源误调了原生 TakeDamage
+	ensureAlwaysMsgf(false, TEXT("ABaseCharacter::TakeDamage called on %s by %s! Use ULibraryCombat instead."), *GetNameSafe(this), *GetNameSafe(DamageCauser));
+	return 0.f;
+}
+
 void ABaseCharacter::OnDead()
 {
 	// 角色死亡开启布娃娃后胶囊体会停留在死亡原点，隐藏头顶 UI 避免其悬空残留
@@ -886,7 +801,7 @@ void ABaseCharacter::OnDead()
 		{
 			PlayerSubsystem->SetIsDead();
 		}
-		GetWorldTimerManager().ClearTimer(MinimapUpdateTimer);
+		MinimapComp->StopCapture();
 	}
 }
 
@@ -1057,24 +972,9 @@ void ABaseCharacter::Landed(const FHitResult& Hit)
 	UE_LOG(LogTemp, Warning, TEXT("ABaseCharacter::Landed"));
 	Super::Landed(Hit);
 
-	// 处理摔落伤害
-	float DamageRate = CalcFallDamageRate();
-	if (DamageRate > 0.f)
+	if (MovementComp)
 	{
-		if (HasAuthority())
-		{
-			if (ASC)
-			{
-				FGameplayCueParameters CueParams;
-				CueParams.Location = GetActorLocation();
-				ASC->ExecuteGameplayCue(TAG_GC_CHARACTER_OUCH, CueParams);
-			}
-			ULibraryCombat::ApplyDamage(this, GetMaxHealth() * DamageRate, Controller, this, TAG_DAMAGE_FALL);
-		}
-		else if (IsLocallyControlled())
-		{
-			LocalPlayOuchSound();
-		}
+		MovementComp->HandleFallDamage();
 	}
 
 	// 在本地控制的客户端执行输入缓冲检查
@@ -1093,264 +993,6 @@ void ABaseCharacter::Landed(const FHitResult& Hit)
 	}
 }
 
-// 计算跌落伤害比例
-float ABaseCharacter::CalcFallDamageRate()
-{
-	// 获取落地瞬间的绝对速度与重力
-	float VelocityZ = FMath::Abs(GetCharacterMovement()->Velocity.Z);
-	float Gravity = FMath::Abs(GetCharacterMovement()->GetGravityZ());
-
-	// 根据物理公式 h = v^2 / 2g 计算等效掉落高度
-	float FallHeightCm = (VelocityZ * VelocityZ) / (2.f * Gravity);
-	// 将高度转换为米
-	float DiffHighMeter = FallHeightCm / 100.f;
-
-	float DamageRate = 0.f;
-
-	// 只有当高度大于等于 4.2 米时才计算伤害
-	if (DiffHighMeter >= 4.4f)
-	{
-		FVector2D HeightRange(4.4f, 8.0f);
-		FVector2D DamageRange(0.05f, 0.15f);
-
-		DamageRate = FMath::GetMappedRangeValueClamped(HeightRange, DamageRange, DiffHighMeter);
-	}
-
-	return DamageRate;
-}
-
-void ABaseCharacter::LocalPlayOuchSound()
-{
-	UGameplayStatics::PlaySoundAtLocation(this, GetCharacterAsset()->OuchSound, GetActorLocation());
-}
-
-void ABaseCharacter::PlayFootSound()
-{
-	FHitResult HitResult;
-	FVector Start = GetActorLocation();
-	FVector End = Start - FVector(0.f, 0.f, 100.f);
-
-	FCollisionQueryParams Params;
-	Params.AddIgnoredActor(this);
-	Params.bReturnPhysicalMaterial = true;
-
-	GetWorld()->LineTraceSingleByChannel(HitResult, Start, End, ECollisionChannel::ECC_Visibility, Params);
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (HitResult.bBlockingHit && AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
-	{
-		UMetaSoundSource* Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Concrete;
-		bool bIsWater = false;
-		switch (UGameplayStatics::GetSurfaceType(HitResult))
-		{
-		case EPhysicalSurface::SurfaceType1:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Concrete;
-			break;
-		case EPhysicalSurface::SurfaceType2:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Dirt;
-			break;
-		case EPhysicalSurface::SurfaceType3:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Metal;
-			break;
-		case EPhysicalSurface::SurfaceType4:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Wood;
-			break;
-		case EPhysicalSurface::SurfaceType5:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Water;
-			bIsWater = true;
-			break;
-		default:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootSound_Concrete;
-		}
-
-		if (bIsWater && CurrentWaterPool.IsValid())
-		{
-			CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 2.f);
-		}
-
-		float VolumeMultiplier;
-		USoundAttenuation* DynamicAttenuation;
-		GetFootstepAudioSettings(VolumeMultiplier, DynamicAttenuation);
-
-		// 正常播放脚步声（所有人依据衰减听到）
-		UGameplayStatics::PlaySoundAtLocation(
-			this,
-			Sound,
-			HitResult.Location,
-			VolumeMultiplier,
-			1.0f,
-			0.0f,
-			DynamicAttenuation
-		);
-
-		// 判断是否应该显示脚印（水中不留脚印）
-		bool bShouldShowFootprint = false;
-
-		// 获取本地玩家控制器
-		if (!bIsWater)
-		if (APlayerController* LocalPC = GetWorld()->GetFirstPlayerController())
-		{
-			// 获取本地玩家的 PlayerState
-			if (ABasePlayerState* LocalPS = Cast<ABasePlayerState>(LocalPC->PlayerState))
-			{
-				// 获取本地玩家的 AbilitySystemComponent
-				if (UAbilitySystemComponent* LocalASC = LocalPS->GetAbilitySystemComponent())
-				{
-					// 通过 GameplayTag 判断是否拥有嗅觉增强能力
-					if (bool bHasEnhancedSmell = LocalASC->HasMatchingGameplayTag(TAG_STATE_DNA_EnhancedSmell))
-					{
-						// 获取当前发出脚步声角色（this）的 PlayerState
-						if (ABasePlayerState* CurrentCharacterPS = Cast<ABasePlayerState>(GetPlayerState()))
-						{
-							// 判断是否为敌对阵营（确保双方都不处于 NoTeam 状态且阵营不同）
-							if (LocalPS->Team != ETeam::NoTeam &&
-								CurrentCharacterPS->Team != ETeam::NoTeam &&
-								LocalPS->Team != CurrentCharacterPS->Team)
-							{
-								bShouldShowFootprint = true;
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// 脚印贴花
-		if (bShouldShowFootprint)
-		{
-			// 1. 设置贴花尺寸 (X: 投影深度, Y: 宽度, Z: 长度)
-			FVector DecalSize = FVector(5.f, 30.f, 15.f);
-
-			// 2. 计算贴花旋转
-			FVector DecalProjectionDir = -HitResult.ImpactNormal;
-			FVector CharacterForward = GetActorForwardVector();
-
-			// 将角色前向向量投影到地面法线平面，防止在斜坡上出现透视变形
-			FVector ForwardOnSurface = FVector::VectorPlaneProject(CharacterForward, HitResult.ImpactNormal).
-				GetSafeNormal();
-
-			// 在传入 Y 轴参数时加上负号，使贴花水平旋转 180 度修正方向
-			FRotator DecalRotation = FRotationMatrix::MakeFromXY(DecalProjectionDir, -ForwardOnSurface).Rotator();
-
-			// 3. 检查被击中的组件是否有效，使用 SpawnDecalAttached
-			if (UPrimitiveComponent* HitComponent = HitResult.GetComponent())
-			{
-				float LifeSpan = 8.0f;
-				UDecalComponent* FootprintDecal = UGameplayStatics::SpawnDecalAttached(
-					AssetSubsystem->CharacterCommonAsset->MI_Footprint,
-					DecalSize,
-					HitComponent, // 附着到的目标组件
-					HitResult.BoneName, // 附着到特定骨骼
-					HitResult.Location, // 生成位置
-					DecalRotation, // 生成旋转
-					EAttachLocation::KeepWorldPosition, // 保持世界坐标系下的位置和旋转
-					LifeSpan
-				);
-
-				// 4. 设置渐隐效果
-				if (FootprintDecal)
-				{
-					FootprintDecal->SetFadeOut(LifeSpan - 4.0f, 4.0f, false);
-				}
-			}
-		}
-	}
-}
-
-void ABaseCharacter::PlayFootLandSound()
-{
-	FHitResult HitResult;
-	FVector Start = GetActorLocation();
-	FVector End = Start - FVector(0.f, 0.f, 100.f);
-
-	FCollisionQueryParams Params;
-	Params.AddIgnoredActor(this);
-	Params.bReturnPhysicalMaterial = true;
-
-	GetWorld()->LineTraceSingleByChannel(HitResult, Start, End, ECollisionChannel::ECC_Visibility, Params);
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (HitResult.bBlockingHit && AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
-	{
-		UMetaSoundSource* Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Concrete;
-		switch (UGameplayStatics::GetSurfaceType(HitResult))
-		{
-		case EPhysicalSurface::SurfaceType1:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Concrete;
-			break;
-		case EPhysicalSurface::SurfaceType2:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Dirt;
-			break;
-		case EPhysicalSurface::SurfaceType3:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Metal;
-			break;
-		case EPhysicalSurface::SurfaceType4:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Wood;
-			break;
-		case EPhysicalSurface::SurfaceType5:
-			Sound = AssetSubsystem->CharacterCommonAsset->FootLandSound_Water;
-			if (CurrentWaterPool.IsValid())
-			{
-				CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 3.f);
-			}
-			break;
-		}
-
-		float VolumeMultiplier;
-		USoundAttenuation* DynamicAttenuation;
-		GetFootstepAudioSettings(VolumeMultiplier, DynamicAttenuation);
-
-		UGameplayStatics::PlaySoundAtLocation(
-			this,
-			Sound,
-			HitResult.Location,
-			VolumeMultiplier,
-			1.0f,
-			0.0f,
-			DynamicAttenuation
-		);
-	}
-}
-
-void ABaseCharacter::GetFootstepAudioSettings(float& OutVolumeMultiplier, USoundAttenuation*& OutAttenuation)
-{
-	// 默认值
-	OutVolumeMultiplier = 1.0f;
-	OutAttenuation = nullptr;
-
-	if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
-	{
-		OutAttenuation = AssetSubsystem->CharacterCommonAsset->Atten_Footstep_Normal;
-	}
-
-	if (APlayerController* LocalPC = UGameplayStatics::GetPlayerController(GetWorld(), 0))
-	{
-		if (ABaseCharacter* LocalCharacter = Cast<ABaseCharacter>(LocalPC->GetPawn()))
-		{
-			if (LocalCharacter->GetAbilitySystemComponent() &&
-				LocalCharacter->GetAbilitySystemComponent()->HasMatchingGameplayTag(TAG_STATE_DNA_EnhancedHearing))
-			{
-				if (this != LocalCharacter)
-				{
-					if (LocalCharacter->BasePlayerState == nullptr) LocalCharacter->BasePlayerState = LocalCharacter->GetPlayerState<ABasePlayerState>();
-					if (this->BasePlayerState == nullptr) this->BasePlayerState = this->GetPlayerState<ABasePlayerState>();
-
-					if (LocalCharacter->BasePlayerState && this->BasePlayerState)
-					{
-						if (LocalCharacter->BasePlayerState->Team != this->BasePlayerState->Team)
-						{
-							OutVolumeMultiplier = 1.5f;
-
-							if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
-							{
-								OutAttenuation = AssetSubsystem->CharacterCommonAsset->Atten_Footstep_Enhanced;
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
 void ABaseCharacter::FellOutOfWorld(const UDamageType& DmgType)
 {
 	if (HasAuthority())
@@ -1359,350 +1001,6 @@ void ABaseCharacter::FellOutOfWorld(const UDamageType& DmgType)
 	}
 
 	// Super::FellOutOfWorld(DmgType);
-}
-
-void ABaseCharacter::SendRadio(int32 RadioIndex)
-{
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BasePlayerState == nullptr) BasePlayerState = GetPlayerState<ABasePlayerState>();
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (BaseController && BasePlayerState && AssetSubsystem && AssetSubsystem->CommonAsset)
-	{
-		BaseController->ServerSendMsg(
-			EMsgType::Radio,
-			BasePlayerState->Team,
-			BasePlayerState->GetPlayerName(),
-			AssetSubsystem->CommonAsset->RadioTexts[RadioIndex]
-		);
-	}
-
-	LocalPlayRadioSound(RadioIndex);
-	ServerPlayRadioSound(RadioIndex);
-}
-
-void ABaseCharacter::ServerPlayRadioSound_Implementation(int32 RadioIndex)
-{
-	MulticastPlayRadioSound(RadioIndex);
-}
-
-void ABaseCharacter::MulticastPlayRadioSound_Implementation(int32 RadioIndex)
-{
-	if (!IsLocallyControlled())
-	{
-		LocalPlayRadioSound(RadioIndex);
-	}
-}
-
-void ABaseCharacter::LocalPlayRadioSound(int32 RadioIndex)
-{
-	const TArray<UMetaSoundSource*>& RadioSounds = GetCharacterAsset()->RadioSounds;
-	if (RadioSounds.IsValidIndex(RadioIndex))
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, RadioSounds[RadioIndex], GetActorLocation());
-	}
-}
-
-void ABaseCharacter::SprayPaint(int32 RadioIndex)
-{
-	if (UAudioComponent* AudioComponent = UGameplayStatics::SpawnSound2D(this, AssetSubsystem->CommonAsset->SprayPaintSound))
-	{
-		// AudioComponent->SetFloatParameter(TEXT("Index"), 1);
-	}
-
-	FVector Start = Camera->GetComponentLocation();
-	FVector End = Start + Camera->GetForwardVector() * 400.f;
-
-#if !UE_BUILD_SHIPPING
-	DrawDebugLine(GetWorld(), Start, End, FColor::Yellow, false, 7.f);
-#endif
-
-	FCollisionQueryParams QueryParams;
-	QueryParams.AddIgnoredActor(this);
-	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-	if (BaseGameState)
-	{
-		QueryParams.AddIgnoredActors(BaseGameState->AllEquipments);
-	}
-
-	FHitResult OutHit;
-	GetWorld()->SweepSingleByChannel(
-		OutHit,
-		Start,
-		End,
-		FQuat::Identity,
-		ECollisionChannel::ECC_Visibility,
-		FCollisionShape::MakeSphere(5.f),
-		QueryParams
-	);
-
-	if (OutHit.bBlockingHit)
-	{
-		ServerSprayPaint(RadioIndex, OutHit.ImpactPoint, OutHit.ImpactNormal, OutHit.GetComponent(), OutHit.BoneName);
-	}
-}
-
-void ABaseCharacter::ServerSprayPaint_Implementation(int32 RadioIndex, FVector_NetQuantize ImpactPoint, FVector_NetQuantizeNormal ImpactNormal,
-                                                     UPrimitiveComponent* HitComp, FName BoneName)
-{
-	MulticastSprayPaint(RadioIndex, ImpactPoint, ImpactNormal, HitComp, BoneName);
-}
-
-void ABaseCharacter::MulticastSprayPaint_Implementation(int32 RadioIndex, FVector_NetQuantize ImpactPoint, FVector_NetQuantizeNormal ImpactNormal,
-														UPrimitiveComponent* HitComp, FName BoneName)
-{
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetWorld()->GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (AssetSubsystem && AssetSubsystem->CommonAsset)
-	{
-		// 使用 const 引用，避免每次调用都深拷贝整个 TArray
-		const TArray<FSprayPaint>& SprayPaints = AssetSubsystem->CommonAsset->SprayPaints;
-		if (SprayPaints.IsValidIndex(RadioIndex))
-		{
-			if (IsValid(SprayPaintDecal))
-			{
-				SprayPaintDecal->DestroyComponent();
-			}
-
-			// 通过 UDataAssetManager 加载并驻留内存，防止 Decal 销毁后材质被 GC
-			UMaterialInterface* DecalMaterial = UDataAssetManager::Get().GetAsset(SprayPaints[RadioIndex].Material);
-			if (!DecalMaterial) return;
-
-			// 根据法线计算旋转
-			FRotator DecalRotation = FRotationMatrix::MakeFromX(ImpactNormal).Rotator();
-			DecalRotation.Roll += 90.f;
-			DecalRotation.Yaw += 180.f;
-
-			// 所有客户端（包括发起者）在相同位置生成贴花
-			SprayPaintDecal = UGameplayStatics::SpawnDecalAttached(
-				DecalMaterial,
-				FVector(5.f, 100.f, 100.f),
-				HitComp,
-				BoneName,
-				ImpactPoint,
-				DecalRotation,
-				EAttachLocation::KeepWorldPosition,
-				0.f
-			);
-		}
-	}
-}
-
-void ABaseCharacter::NotifyHurt(float TakenDamage, const FVector& CauserLocation)
-{
-	if (IsLocallyControlled())
-	{
-		ApplyHurtEffect(TakenDamage, CauserLocation);
-	}
-	else
-	{
-		ClientNotifyHurt(TakenDamage, CauserLocation);
-	}
-}
-
-void ABaseCharacter::ClientNotifyHurt_Implementation(float TakenDamage, FVector_NetQuantize CauserLocation)
-{
-	ApplyHurtEffect(TakenDamage, CauserLocation);
-}
-
-// TODO 改进：血液屏幕方向对应攻击者方向 血液距屏幕边缘距离对应攻击者距离 血液多少对应伤害大小
-void ABaseCharacter::ApplyHurtEffect(float TakenDamage, const FVector& CauserLocation)
-{
-	if (!MID_Hurt)
-	{
-		UAssetSubsystem* Subsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-		if (Subsystem && Subsystem->CharacterCommonAsset && Subsystem->CharacterCommonAsset->MI_Hurt)
-		{
-			MID_Hurt = UMaterialInstanceDynamic::Create(Subsystem->CharacterCommonAsset->MI_Hurt, this);
-			MID_Hurt->SetVectorParameterValue(FName("BloodColor"), BloodColor);
-		}
-	}
-	if (!MID_Hurt) return;
-
-	if (TakenDamage > 0.f)
-	{
-		// 核心修改：如果当前没有血迹（从无到有），则随机生成 UV 偏移量
-		if (CurrentBloodIntensity <= 0.f)
-		{
-			// 生成 0.0 到 1.0 之间的随机偏移值
-			float RandomOffsetX = FMath::RandRange(0.0f, 1.0f);
-			float RandomOffsetY = FMath::RandRange(0.0f, 1.0f);
-			MID_Hurt->SetScalarParameterValue(FName("OffsetX"), RandomOffsetX);
-			MID_Hurt->SetScalarParameterValue(FName("OffsetY"), RandomOffsetY);
-		}
-
-		// 根据伤害比例增加血迹强度
-		const float MaxHP = GetMaxHealth();
-		const float DamageRatio = MaxHP > 0.f ? (TakenDamage / MaxHP) : 1.f;
-		float AddedBlood = FMath::Clamp(DamageRatio * 4.f, 0.3f, 1.0f);
-
-		CurrentBloodIntensity = FMath::Clamp(CurrentBloodIntensity + AddedBlood, 0.0f, 1.0f);
-
-		BloodRecoveryDelayTimer = 3.0f;
-	}
-}
-
-void ABaseCharacter::UpdateHurtEffect(float DeltaSeconds)
-{
-	if (!IsLocallyControlled() || !MID_Hurt) return;
-
-	if (BloodRecoveryDelayTimer > 0.f)
-	{
-		BloodRecoveryDelayTimer -= DeltaSeconds;
-	}
-	else if (CurrentBloodIntensity > 0.f && !bIsDead)
-	{
-		// 计时器归零后，才开始随着时间衰减血迹
-		CurrentBloodIntensity -= BloodRecoveryRate * DeltaSeconds;
-		CurrentBloodIntensity = FMath::Max(CurrentBloodIntensity, 0.0f);
-	}
-
-	// 褪色
-	float HealthRatio = GetMaxHealth() > 0.f ? (GetHealth() / GetMaxHealth()) : 0.f;
-	float DesaturationIntensity = 0.f;
-
-	if (HealthRatio <= 0.2f)
-	{
-		// 基础衰减比例：血量从 20% 降到 0% 时，BaseRatio 从 0 增加到 1
-		float BaseRatio = 1.0f - (HealthRatio / 0.2f);
-		BaseRatio = FMath::Clamp(BaseRatio, 0.0f, 1.0f);
-		// 乘以 0.4，将最大失色程度限制在 40%
-		DesaturationIntensity = BaseRatio * 0.4f;
-	}
-
-	MID_Hurt->SetScalarParameterValue(FName("BloodIntensity"), CurrentBloodIntensity);
-	MID_Hurt->SetScalarParameterValue(FName("DesaturationIntensity"), DesaturationIntensity);
-
-	if (CurrentBloodIntensity <= 0.f && DesaturationIntensity <= 0.f)
-	{
-		Camera->AddOrUpdateBlendable(MID_Hurt, 0.f);
-	}
-	else
-	{
-		Camera->AddOrUpdateBlendable(MID_Hurt, 1.f);
-	}
-}
-
-void ABaseCharacter::ApplyFlashbangEffect(float InRadius, float InMaxFlashTime, float InMaxCapTime, float InFlashTime, float InDistance, float InAngle)
-{
-	if (!Camera) return;
-
-	if (!MID_Flashbang)
-	{
-		UAssetSubsystem* Subsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-		if (Subsystem && Subsystem->CharacterCommonAsset && Subsystem->CharacterCommonAsset->MI_Flashbang)
-		{
-			MID_Flashbang = UMaterialInstanceDynamic::Create(Subsystem->CharacterCommonAsset->MI_Flashbang, this);
-		}
-	}
-
-	if (!MID_Flashbang) return;
-
-	// 更新材质参数
-	MID_Flashbang->SetScalarParameterValue(FName("Radius"), InRadius);
-	MID_Flashbang->SetScalarParameterValue(FName("MaxFlashTime"), InMaxFlashTime);
-	MID_Flashbang->SetScalarParameterValue(FName("MaxCapTime"), InMaxCapTime);
-	MID_Flashbang->SetScalarParameterValue(FName("FlashTime"), InFlashTime);
-	MID_Flashbang->SetScalarParameterValue(FName("Distance"), InDistance);
-	MID_Flashbang->SetScalarParameterValue(FName("Angle"), InAngle);
-
-	// 权重设为 1.0f，激活后处理渲染
-	Camera->AddOrUpdateBlendable(MID_Flashbang, 1.f);
-
-	// 修复多重闪光弹覆盖 Bug 的核心计算逻辑
-	float CurrentTime = GetWorld()->GetTimeSeconds();
-	float TotalDuration = InMaxFlashTime + InMaxCapTime; // 取相加适当延长时间，避免效果为执行完就关掉了后处理材质
-	float ProposedEndTime = CurrentTime + TotalDuration; // 计算这颗新闪光弹理论上的结束时间
-
-	// 只有当新闪光弹的结束时间 > 当前记录的结束时间时，才去刷新定时器
-	if (ProposedEndTime > FlashbangEndTime)
-	{
-		FlashbangEndTime = ProposedEndTime;
-
-		// 重新设定定时器，剩余等待时间 = 绝对结束时间 - 当前时间
-		GetWorldTimerManager().SetTimer(
-			TimerHandle_FlashbangEnd,
-			this,
-			&ABaseCharacter::ClearFlashbangEffect,
-			FlashbangEndTime - CurrentTime,
-			false
-		);
-	}
-}
-
-void ABaseCharacter::ClearFlashbangEffect()
-{
-	if (Camera && MID_Flashbang)
-	{
-		Camera->AddOrUpdateBlendable(MID_Flashbang, 0.f);
-	}
-
-	FlashbangEndTime = 0.f;
-}
-
-void ABaseCharacter::OnLadderBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex,
-                                          bool bFromSweep, const FHitResult& SweepResult)
-{
-	if (OtherActor && OtherActor->ActorHasTag(ActorTags::Ladder))
-	{
-		// 如果在冷却期内（刚跳下梯子），拒绝吸附
-		if (GetWorld()->GetTimeSeconds() < LadderGrabCooldown)
-		{
-			return;
-		}
-
-		// 防止顶部退后时被吸附的逻辑
-		float TriggerTopZ = OtherComp->Bounds.Origin.Z + OtherComp->Bounds.BoxExtent.Z;
-		float PlayerBottomZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		if (PlayerBottomZ >= TriggerTopZ - 10.0f) return;
-
-		if (HasAuthority() || IsLocallyControlled())
-		{
-			// 【45度掉落修复 1】：记录当前梯子
-			CurrentLadder = OtherActor;
-
-			GetCharacterMovement()->SetMovementMode(MOVE_Custom, CMOVE_Ladder);
-			GetCharacterMovement()->Velocity = FVector::ZeroVector;
-		}
-	}
-}
-
-void ABaseCharacter::OnLadderEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
-{
-	if (OtherActor && OtherActor->ActorHasTag(ActorTags::Ladder))
-	{
-		if (OtherActor == CurrentLadder)
-		{
-			CurrentLadder = nullptr;
-		}
-
-		if (HasAuthority() || IsLocallyControlled())
-		{
-			GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-			if (GetCharacterMovement()->Velocity.Z > 0)
-			{
-				FVector PushForward = GetActorForwardVector() * 300.0f;
-				GetCharacterMovement()->Velocity += PushForward;
-			}
-		}
-	}
-}
-
-void ABaseCharacter::Server_JumpOffLadder_Implementation()
-{
-	ExitLadderAndJump();
-}
-
-void ABaseCharacter::ExitLadderAndJump()
-{
-	if (MovementComp)
-	{
-		MovementComp->SetMovementMode(MOVE_Falling);
-		// 给一个脱离梯子的初速度
-		FVector JumpVelocity = FVector::UpVector * GetJumpZVelocity() + GetActorForwardVector() * -400.f;
-		MovementComp->Velocity = JumpVelocity;
-	}
-
-	// 设置 0.3 秒的梯子吸附冷却期，这样你的身体在被弹开的瞬间，即使还在 TriggerBox 里，也不会再次触发重叠吸附。
-	LadderGrabCooldown = GetWorld()->GetTimeSeconds() + 0.3f;
 }
 
 #undef LOCTEXT_NAMESPACE

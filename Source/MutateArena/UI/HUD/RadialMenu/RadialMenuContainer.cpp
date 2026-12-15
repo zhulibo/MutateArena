@@ -8,6 +8,7 @@
 #include "Engine/GameInstance.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Characters/Components/CommunicationComponent.h"
 #include "MutateArena/Characters/Data/InputAsset.h"
 #include "MutateArena/Equipments/Data/EquipmentType.h"
 #include "MutateArena/System/AssetSubsystem.h"
@@ -186,12 +187,12 @@ void URadialMenuContainer::CloseRadialMenuInternal()
 			// 人类
 			if (HumanCharacter)
 			{
-				HumanCharacter->SendRadio(RadialMenuRadio->SelectedItemIndex);
+				HumanCharacter->CommunicationComp->SendRadio(RadialMenuRadio->SelectedItemIndex);
 			}
 			// 突变体
 			else if (MutantCharacter)
 			{
-				MutantCharacter->SendRadio(RadialMenuRadio->SelectedItemIndex);
+				MutantCharacter->CommunicationComp->SendRadio(RadialMenuRadio->SelectedItemIndex);
 			}
 		}
 	}
@@ -202,12 +203,12 @@ void URadialMenuContainer::CloseRadialMenuInternal()
 			// 人类
 			if (HumanCharacter)
 			{
-				HumanCharacter->SprayPaint(RadialMenuPaint->SelectedItemIndex);
+				HumanCharacter->CommunicationComp->SprayPaint(RadialMenuPaint->SelectedItemIndex);
 			}
 			// 突变体
 			else if (MutantCharacter)
 			{
-				MutantCharacter->SprayPaint(RadialMenuPaint->SelectedItemIndex);
+				MutantCharacter->CommunicationComp->SprayPaint(RadialMenuPaint->SelectedItemIndex);
 			}
 		}
 	}

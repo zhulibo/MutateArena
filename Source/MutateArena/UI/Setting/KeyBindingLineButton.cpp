@@ -4,7 +4,7 @@
 #include "InputMappingContext.h"
 #include "Components/InputKeySelector.h"
 #include "MutateArena/MutateArena.h"
-#include "MutateArena/PlayerControllers/BaseController.h"
+#include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/Utils/LibraryNotify.h"
 #include "UserSettings/EnhancedInputUserSettings.h"
 
@@ -53,10 +53,10 @@ void UKeyBindingLineButton::SetKeySilent(const FKey& Key, bool bIsGamepad)
 
 void UKeyBindingLineButton::RebindKey(FName MappingName, FKey NewKey)
 {
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(GetOwningPlayer());
-	if (BaseController == nullptr) return;
-	
-	if (EISubsystem == nullptr) EISubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(BaseController->GetLocalPlayer());
+	ULocalPlayer* LocalPlayer = GetOwningLocalPlayer();
+	if (LocalPlayer == nullptr) return;
+
+	if (EISubsystem == nullptr) EISubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer);
 	if (EISubsystem == nullptr) return;
 
 	if (UserSettings == nullptr) UserSettings = EISubsystem->GetUserSettings();
@@ -74,6 +74,11 @@ void UKeyBindingLineButton::RebindKey(FName MappingName, FKey NewKey)
 	{
 		UserSettings->ApplySettings();
 		UserSettings->SaveSettings();
+
+		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(LocalPlayer))
+		{
+			UISubsystem->OnKeyBindingsChanged.Broadcast();
+		}
 	}
 	else
 	{

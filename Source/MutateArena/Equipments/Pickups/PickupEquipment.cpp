@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Characters/Components/LoadoutComponent.h"
 #include "MutateArena/Equipments/Equipment.h"
 #include "MutateArena/Equipments/Data/EquipmentAsset.h"
 #include "MutateArena/System/AssetSubsystem.h"
@@ -53,6 +54,6 @@ void APickupEquipment::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent,
 
 	if (AHumanCharacter* OverlapHumanCharacter = Cast<AHumanCharacter>(OtherActor))
 	{
-		OverlapHumanCharacter->GivePickupEquipment(this);
+		OverlapHumanCharacter->LoadoutComp->GivePickupEquipment(this);
 	}
 }

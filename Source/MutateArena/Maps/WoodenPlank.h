@@ -35,12 +35,18 @@ public:
 	UPROPERTY(EditAnywhere)
 	float MaxHealth = 1.f;
 
-	// 血量需要同步
-	UPROPERTY(Replicated)
-	float CurrentHealth;
+	UPROPERTY(EditAnywhere)
+	float ImpulseStrength = 200.f;
 
-	// 是否已经破碎
+	float CurrentHealth = 0.f;
+
+	UPROPERTY(ReplicatedUsing = OnRep_IsBroken)
 	bool bIsBroken = false;
+
+	bool bHasBrokenLocally = false;
+
+	UFUNCTION()
+	void OnRep_IsBroken();
 
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 

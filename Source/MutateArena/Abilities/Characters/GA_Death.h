@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameplayAbilityBase.h"
+#include "MutateArena/Abilities/GameplayAbilityBase.h"
 #include "GA_Death.generated.h"
 
 /**

@@ -31,10 +31,6 @@ void AMenuController::AddMenuLayout()
 			MenuLayout->AddToViewport();
 			
 			MenuLayout->ActivateWidget();
-			
-			FInputModeUIOnly InputModeData;
-			SetInputMode(InputModeData);
-			SetShowMouseCursor(true);
 		}
 	}
 }

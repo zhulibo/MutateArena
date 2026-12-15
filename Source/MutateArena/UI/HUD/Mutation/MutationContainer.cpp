@@ -5,6 +5,11 @@
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/UI/GameLayout.h"
 
+UMutationContainer::UMutationContainer()
+{
+	InputConfig = EWidgetInputMode::Game;
+}
+
 void UMutationContainer::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

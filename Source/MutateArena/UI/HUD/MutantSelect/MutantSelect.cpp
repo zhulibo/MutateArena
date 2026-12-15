@@ -29,6 +29,11 @@
 
 #define LOCTEXT_NAMESPACE "UMutantSelect"
 
+UMutantSelect::UMutantSelect()
+{
+    InputConfig = EWidgetInputMode::Menu;
+}
+
 void UMutantSelect::NativeOnInitialized()
 {
     Super::NativeOnInitialized();

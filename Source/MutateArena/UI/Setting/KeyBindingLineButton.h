@@ -15,8 +15,6 @@ protected:
 	virtual void NativeConstruct() override;
 	
 	UPROPERTY()
-	class ABaseController* BaseController;
-	UPROPERTY()
 	class UEnhancedInputLocalPlayerSubsystem* EISubsystem;
 	UPROPERTY()
 	class UEnhancedInputUserSettings* UserSettings;

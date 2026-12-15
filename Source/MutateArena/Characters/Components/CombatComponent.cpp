@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "RecoilComponent.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "LoadoutComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Kismet/GameplayStatics.h"
@@ -179,7 +180,7 @@ void UCombatComponent::OnRep_Slot1Equipment(AWeapon* OldEquipment)
 	// 只有存在旧武器被替换时，才锁死切换背包（避免开局首次生成装备就把 bCanSwitchLoadout 锁死）
 	if (HumanChar && OldEquipment)
 	{
-		HumanChar->bCanSwitchLoadout = false;
+		HumanChar->LoadoutComp->bCanSwitchLoadout = false;
 	}
 
 	// 只有当 OldEquipment 存在（原地换枪）时，才走切入动画流程；
@@ -212,7 +213,7 @@ void UCombatComponent::OnRep_Slot2Equipment(AWeapon* OldEquipment)
 {
 	if (HumanChar && OldEquipment)
 	{
-		HumanChar->bCanSwitchLoadout = false;
+		HumanChar->LoadoutComp->bCanSwitchLoadout = false;
 	}
 
 	const bool bIsReplacingCurrent = (CurEquipmentSlot == EEquipmentSlot::Slot2 && Slot2Equipment && OldEquipment != nullptr && Slot2Equipment != OldEquipment);

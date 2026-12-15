@@ -1,13 +1,16 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "LoadoutSelect.generated.h"
 
 UCLASS()
-class MUTATEARENA_API ULoadoutSelect : public UCommonActivatableWidget
+class MUTATEARENA_API ULoadoutSelect : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	ULoadoutSelect();
 
 protected:
 	virtual void NativeOnInitialized() override;

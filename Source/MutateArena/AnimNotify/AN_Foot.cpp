@@ -2,6 +2,7 @@
 
 #include "Components/SkeletalMeshComponent.h"
 #include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/Characters/Components/FootstepComponent.h"
 
 void UAN_Foot::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
 	const FAnimNotifyEventReference& EventReference)
@@ -10,6 +11,6 @@ void UAN_Foot::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Anima
 
 	if (ABaseCharacter* BaseCharacter = Cast<ABaseCharacter>(MeshComp->GetOwner()))
 	{
-		BaseCharacter->PlayFootSound();
+		BaseCharacter->FootstepComp->PlayFootSound();
 	}
 }

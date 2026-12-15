@@ -8,7 +8,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/KismetMathLibrary.h"
 
-namespace
+// 使用具名命名空间，避免 Unity Build 与 AnimInstHuman.cpp 合并编译时同名常量重定义
+namespace AnimInstMutantConstants
 {
 	// 站/蹲四象限脊椎俯仰分担比例（余角交由颈/头与双肩大臂补满 ±90°）
 	constexpr float StandUpSpineRatio    = 35.f / 90.f;
@@ -72,6 +73,8 @@ void UAnimInstMutant::NativeUpdateAnimation(float DeltaSeconds)
 
 void UAnimInstMutant::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 {
+	using namespace AnimInstMutantConstants;
+
 	Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
 
 	if (!MutantChar || !MovementComp) return;

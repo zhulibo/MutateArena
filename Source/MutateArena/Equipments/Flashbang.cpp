@@ -13,6 +13,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "MutateArena/Characters/Components/OverheadWidget.h"
+#include "MutateArena/Characters/Components/ScreenEffectComponent.h"
 #include "MutateArena/Characters/Data/CharacterAsset.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
@@ -170,7 +171,7 @@ void AFlashbang::MulticastExplode_Implementation()
 				float AngleInRadians = FMath::Acos(DotProduct);
 				float Angle = FMath::RadiansToDegrees(AngleInRadians);
 				
-				LocalCharacter->ApplyFlashbangEffect(
+				LocalCharacter->ScreenEffectComp->ApplyFlashbangEffect(
 					FinalRadius, 
 					FinalMaxFlashTime, 
 					FinalMaxCapTime, 

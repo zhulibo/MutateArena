@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "DNASelectScreen.generated.h"
 
 class UWrapBox;
@@ -11,11 +11,13 @@ class UDNASelectButton;
 DECLARE_DELEGATE_OneParam(FDNASelectComplete, class UDNAAsset2*);
 
 UCLASS(Abstract)
-class MUTATEARENA_API UDNASelectScreen : public UCommonActivatableWidget
+class MUTATEARENA_API UDNASelectScreen : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
 
 public:
+	UDNASelectScreen();
+
 	void Setup(FDNASelectComplete InCallback);
 
 protected:

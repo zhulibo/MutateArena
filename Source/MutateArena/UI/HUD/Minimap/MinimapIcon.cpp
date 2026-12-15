@@ -26,7 +26,7 @@ void UMinimapIcon::UpdateIconAppearance(bool bIsSameFloor, const FLinearColor& I
 	{
 		// （1.0 实心, 0.0 空心）
 		IconMID->SetScalarParameterValue(FName("IsSameFloor"), bIsSameFloor ? 1.0f : 0.0f);
-		
+
 		IconMID->SetVectorParameterValue(FName("Color"), InColor);
 	}
 }

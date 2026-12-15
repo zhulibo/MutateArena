@@ -11,7 +11,8 @@
 #include "MutateArena/Equipments/Data/EquipmentAsset.h"
 #include "ReferenceSkeleton.h"
 
-namespace
+// 使用具名命名空间，避免 Unity Build 与 AnimInstMutant.cpp 合并编译时同名常量重定义
+namespace AnimInstHumanConstants
 {
 	// 站/蹲四象限脊椎俯仰分担比例（余角交由颈/头与绕肩双臂补满 ±90°）
 	constexpr float StandUpSpineRatio    = 35.f / 90.f;
@@ -117,6 +118,8 @@ void UAnimInstHuman::NativeUpdateAnimation(float DeltaSeconds)
 
 void UAnimInstHuman::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 {
+	using namespace AnimInstHumanConstants;
+
 	if (HumanChar)
 	{
 		// 先更新 AimYaw、AimPitch 与分段脊椎俯仰，确保后续 Super 调用 BuildWeaponPivotOffsetTransform 时使用本帧最新角度
@@ -174,6 +177,8 @@ void UAnimInstHuman::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 
 FTransform UAnimInstHuman::BuildWeaponPivotOffsetTransform(const FVector& StdLocation, const FQuat& StdRotation) const
 {
+	using namespace AnimInstHumanConstants;
+
 	// 1. 主/副武器在换弹/拉栓蒙太奇期间随 SwaySuppressAlpha 平滑回正；近战与投掷物全程 100% 启用，保证挥刀/投掷动作补满 ±90°
 	const float ArmPitch = bHasWeapon
 		? (RemainArmPitch * SwaySuppressAlpha)

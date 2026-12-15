@@ -7,9 +7,7 @@
 namespace GameConstants
 {
 	inline constexpr float TraceLength = 100000.f;
-	// 小地图正交宽度
-	inline constexpr float MinimapOrthoWidth = 4000.f;
-	// 地图最高的物体高度
+	// 地图最大垂直检测高度（用于酸雨室外判定、小地图屋顶遮挡等向上射线检测）
 	inline constexpr float MapMaxHeight = 10000.f;
 }
 

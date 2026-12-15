@@ -1,6 +1,5 @@
 ﻿#include "GameLayout.h"
 
-#include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/UI/HUD/PauseMenu.h"
@@ -38,20 +37,10 @@ void UGameLayout::NativeConstruct()
 
 void UGameLayout::ShowPauseMenu()
 {
-	if (ABaseController* BaseController = Cast<ABaseController>(GetOwningPlayer()))
-	{
-		BaseController->FocusUI();
-	}
-	
 	MenuStack->AddWidget(PauseMenuClass);
 }
 
 void UGameLayout::ShowDebugMenu()
 {
-	if (ABaseController* BaseController = Cast<ABaseController>(GetOwningPlayer()))
-	{
-		BaseController->FocusUI();
-	}
-	
 	MenuStack->AddWidget(DebugMenuClass);
 }

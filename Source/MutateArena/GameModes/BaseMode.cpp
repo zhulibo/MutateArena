@@ -258,7 +258,7 @@ void ABaseMode::AssignTeam(AController* Controller, ETeam Team)
 	}
 }
 
-void ABaseMode::OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+void ABaseMode::OnCharacterDamaged(AActor* DamagedActor, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
 	float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser)
 {
 	if (AttackerState && AttackerState != DamagedState)

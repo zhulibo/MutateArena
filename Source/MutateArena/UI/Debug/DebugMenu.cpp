@@ -4,7 +4,6 @@
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
 #include "MutateArena/UI/HUD/Mutation/MutationContainer.h"
-#include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/UI/Common/CommonButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
@@ -12,15 +11,14 @@
 
 #define LOCTEXT_NAMESPACE "UDebugMenu"
 
+UDebugMenu::UDebugMenu()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void UDebugMenu::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	
-	OnActivated().AddWeakLambda(this, [this]() {
-		bWantToBack = true;
-	});
-
-	OnDeactivated().AddUObject(this, &ThisClass::OnDeactivatedInternal);
 
 	// Environment
 	EnvButton_AcidRain->ButtonText->SetText(FText::FromString(TEXT("AcidRain")));
@@ -39,22 +37,6 @@ void UDebugMenu::NativeOnInitialized()
 UWidget* UDebugMenu::NativeGetDesiredFocusTarget() const
 {
 	return EnvButton_BloodMoon;
-}
-
-void UDebugMenu::OnDeactivatedInternal()
-{
-	// 进入二级菜单时不需要FocusGame
-	if (!bWantToBack)
-	{
-		return;
-	}
-
-	// 返回游戏时FocusGame
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(GetOwningPlayer());
-	if (BaseController)
-	{
-		BaseController->FocusGame();
-	}
 }
 
 void UDebugMenu::OnEnvButtonClicked(FGameplayTag EnvironmentTag)

@@ -1,15 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutationContainer.generated.h"
 
 UCLASS()
-class MUTATEARENA_API UMutationContainer : public UCommonActivatableWidget
+class MUTATEARENA_API UMutationContainer : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UMutationContainer();
 
 protected:
 	virtual void NativeOnInitialized() override;

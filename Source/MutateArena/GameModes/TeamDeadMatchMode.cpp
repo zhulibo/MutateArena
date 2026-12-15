@@ -166,7 +166,7 @@ void ATeamDeadMatchMode::OnPostLogin(AController* Controller)
 	}
 }
 
-void ATeamDeadMatchMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+void ATeamDeadMatchMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 	ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject)
 {
 	if (AttackerState && AttackerState != DamagedState)
@@ -187,7 +187,7 @@ void ATeamDeadMatchMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AControl
 		DamagedState->AddDeath();
 	}
 
-	TWeakObjectPtr<ACharacter> WeakChar(DamagedChar);
+	TWeakObjectPtr<ACharacter> WeakChar(Cast<ACharacter>(DamagedActor));
 	TWeakObjectPtr<AController> WeakController(DamagedController);
 	FTimerHandle RespawnTimerHandle;
 	GetWorldTimerManager().SetTimer(RespawnTimerHandle, [this, WeakChar, WeakController]()

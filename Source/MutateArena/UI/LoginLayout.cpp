@@ -20,6 +20,11 @@
 
 #define LOCTEXT_NAMESPACE "ULoginLayout"
 
+ULoginLayout::ULoginLayout()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
+
 void ULoginLayout::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

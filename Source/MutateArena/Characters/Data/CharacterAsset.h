@@ -68,6 +68,10 @@ public:
 	UTextureRenderTarget2D* RT_Flashbang;
 	UPROPERTY(EditAnywhere, Category = "Flashbang")
 	UMaterialInterface* MI_Flashbang;
+
+	// 小地图
+	UPROPERTY(EditAnywhere, Category = "Minimap")
+	UTextureRenderTarget2D* RT_Minimap;
 	
 	// DNA
 	UPROPERTY(EditAnywhere, Category = "DNA")

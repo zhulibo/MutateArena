@@ -6,6 +6,7 @@
 #include "Components/ScrollBoxSlot.h"
 #include "Engine/GameInstance.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Characters/Components/LoadoutComponent.h"
 #include "MutateArena/Equipments/Data/EquipmentAsset.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/System/Storage/ConfigType.h"
@@ -17,6 +18,11 @@
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "MutateArena/System/AssetSubsystem.h"
+
+ULoadoutSelect::ULoadoutSelect()
+{
+	InputConfig = EWidgetInputMode::Menu;
+}
 
 void ULoadoutSelect::NativeOnInitialized()
 {
@@ -93,7 +99,7 @@ void ULoadoutSelect::OnLoadoutSelectButtonClicked(int32 LoadoutIndex)
 
 		if (AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwningPlayerPawn()))
 		{
-			HumanCharacter->TrySwitchLoadout();
+			HumanCharacter->LoadoutComp->TrySwitchLoadout();
 		}
 	}
 

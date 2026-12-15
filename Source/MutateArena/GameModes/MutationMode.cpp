@@ -6,6 +6,7 @@
 #include "MutateArena/Abilities/AttributeSetBase.h"
 #include "MutateArena/Characters/HumanCharacter.h"
 #include "MutateArena/Characters/MutantCharacter.h"
+#include "MutateArena/Characters/Components/MAMovementComponent.h"
 #include "MutateArena/PlayerControllers/MutationController.h"
 #include "MutateArena/PlayerStates/MutationPlayerState.h"
 #include "MutateArena/GameStates/MutationGameState.h"
@@ -426,9 +427,15 @@ void AMutationMode::RandomMutate()
 	GetWorldTimerManager().SetTimer(SpawnHerbRepelReceivedTimerHandle, this, &ThisClass::SpawnHerbRepelReceived, 100.f);
 }
 
-float AMutationMode::ModifyDamage(ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const
+float AMutationMode::ModifyDamage(AActor* DamagedActor, float InDamage, const FGameplayTagContainer& DamageTags) const
 {
-	if (Cast<AMutantCharacter>(DamagedChar))
+	// 跌落伤害不吃突变模式的士气/近战伤害倍率
+	if (DamageTags.HasTag(TAG_DAMAGE_FALL))
+	{
+		return InDamage;
+	}
+
+	if (Cast<AMutantCharacter>(DamagedActor))
 	{
 		AMutationGameState* MutGS = MutationGameState ? MutationGameState : GetGameState<AMutationGameState>();
 		if (MutGS)
@@ -444,25 +451,31 @@ float AMutationMode::ModifyDamage(ABaseCharacter* DamagedChar, float InDamage, c
 	return InDamage;
 }
 
-void AMutationMode::OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+void AMutationMode::OnCharacterDamaged(AActor* DamagedActor, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
 	float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser)
 {
-	Super::OnCharacterDamaged(DamagedChar, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
+	Super::OnCharacterDamaged(DamagedActor, DamagedState, AttackerState, RawDamage, TakenDamage, DamageTags, DamageCauser);
 
-	if (Cast<AHumanCharacter>(DamagedChar))
+	if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(DamagedActor))
 	{
 		if (AMutationPlayerState* MutAttacker = Cast<AMutationPlayerState>(AttackerState); MutAttacker && MutAttacker != DamagedState)
 		{
 			MutAttacker->AddRage(RawDamage * 10.f);
 		}
+
+		// 若存活非免疫人类被突变体近战命中且未直接打死，则在伤害结算管线内统一触发感染（打死则走随后的 OnCharacterKilled）
+		if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_ATTACK) && HumanChar->GetHealth() > 0.f && !HumanChar->bIsDead && !HumanChar->IsImmune())
+		{
+			GetInfect(HumanChar, DamagedState, AttackerState, DamageCauser);
+		}
 	}
-	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedChar))
+	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedActor))
 	{
 		if (AProjectileBullet* ProjectileBullet = Cast<AProjectileBullet>(DamageCauser))
 		{
 			const FVector ImpulseDirection = ProjectileBullet->GetActorForwardVector();
 			const float ForceMagnitude = ProjectileBullet->GetImpulse(RawDamage) * MutantChar->GetRepelReceivedMul();
-			MutantChar->ApplySuppressionForce(ImpulseDirection, ForceMagnitude);
+			MutantChar->MovementComp->ApplySuppressionForce(ImpulseDirection, ForceMagnitude);
 		}
 
 		if (AMutationPlayerState* MutDamaged = Cast<AMutationPlayerState>(DamagedState))
@@ -472,7 +485,7 @@ void AMutationMode::OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerS
 	}
 }
 
-void AMutationMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+void AMutationMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 	ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject)
 {
 	if (AttackerState && AttackerState != DamagedState)
@@ -482,7 +495,7 @@ void AMutationMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* 
 
 	AddKillLog(AttackerState, SourceObject, DamageCauser, DamageTags, DamagedState);
 
-	if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(DamagedChar))
+	if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(DamagedActor))
 	{
 		if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_ATTACK))
 		{
@@ -503,7 +516,7 @@ void AMutationMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* 
 			}, 3.f, false);
 		}
 	}
-	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedChar))
+	else if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(DamagedActor))
 	{
 		const bool bKilledByMelee = DamageTags.HasTag(TAG_DAMAGE_MELEE);
 		if (bKilledByMelee)
@@ -535,25 +548,24 @@ void AMutationMode::OnCharacterKilled(ABaseCharacter* DamagedChar, AController* 
 }
 
 // 人类受到感染
-void AMutationMode::GetInfect(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
-                              AMutantCharacter* AttackerCharacter, ABaseController* AttackerController)
+void AMutationMode::GetInfect(AHumanCharacter* DamagedCharacter, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState, AActor* DamageCauser)
 {
-	if (DamagedCharacter == nullptr || DamagedController == nullptr || AttackerController == nullptr) return;
+	AController* DamagedController = DamagedCharacter ? DamagedCharacter->GetController() : nullptr;
+	if (DamagedCharacter == nullptr || DamagedController == nullptr) return;
 
-	AMutationPlayerState* DamagedState = Cast<AMutationPlayerState>(DamagedController->PlayerState);
-	AMutationPlayerState* AttackerState = Cast<AMutationPlayerState>(AttackerController->PlayerState);
-
-	if (DamagedState == nullptr || AttackerState == nullptr) return;
+	AMutationPlayerState* MutDamagedState = Cast<AMutationPlayerState>(DamagedState);
+	AMutationPlayerState* MutAttackerState = Cast<AMutationPlayerState>(AttackerState);
+	if (MutDamagedState == nullptr || MutAttackerState == nullptr) return;
 
 	// 增加攻击者感染数
-	AttackerState->AddInfect(1);
+	MutAttackerState->AddInfect(1);
 	// 增加攻击者连杀
-	AttackerState->AddKillStreak();
+	MutAttackerState->AddKillStreak();
 	// 增加攻击者怒气值
-	AttackerState->AddRage(2000.f);
+	MutAttackerState->AddRage(2000.f);
 
 	// 击杀日志
-	AddKillLog(AttackerState, nullptr, AttackerCharacter, FGameplayTagContainer(TAG_DAMAGE_MUTANT_INFECT), DamagedState);
+	AddKillLog(MutAttackerState, nullptr, DamageCauser, FGameplayTagContainer(TAG_DAMAGE_MUTANT_INFECT), MutDamagedState);
 
 	// 人类感染后突变
 	Mutate(DamagedCharacter, DamagedController, ESpawnMutantReason::Infected);

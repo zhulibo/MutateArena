@@ -1,13 +1,16 @@
 ﻿#pragma once
 
 #include "CoreMinimal.h"
-#include "CommonActivatableWidget.h"
+#include "MutateArena/UI/Common/ActivatableWidgetBase.h"
 #include "MeleeContainer.generated.h"
 
 UCLASS()
-class MUTATEARENA_API UMeleeContainer : public UCommonActivatableWidget
+class MUTATEARENA_API UMeleeContainer : public UActivatableWidgetBase
 {
 	GENERATED_BODY()
+
+public:
+	UMeleeContainer();
 
 protected:
 	virtual void NativeOnInitialized() override;

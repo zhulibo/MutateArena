@@ -22,10 +22,10 @@ public:
 	
 	float LevelStartTime = 0.f;
 
-	virtual float ModifyDamage(class ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const { return InDamage; }
-	virtual void OnCharacterDamaged(ABaseCharacter* DamagedChar, class ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+	virtual float ModifyDamage(AActor* DamagedActor, float InDamage, const FGameplayTagContainer& DamageTags) const { return InDamage; }
+	virtual void OnCharacterDamaged(AActor* DamagedActor, class ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
 		float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser);
-	virtual void OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+	virtual void OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) {}
 	
 protected:

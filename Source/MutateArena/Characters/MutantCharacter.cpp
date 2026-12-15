@@ -1,14 +1,12 @@
 #include "MutantCharacter.h"
 
-#include "DrawDebugHelpers.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "HumanCharacter.h"
 #include "MetaSoundSource.h"
-#include "NiagaraComponent.h"
-#include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "Components/AutoHostComponent.h"
+#include "Components/MutantMeleeComponent.h"
 #include "MutateArena/Abilities/AttributeSetBase.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
 #include "MutateArena/Abilities/GameplayAbilityBase.h"
@@ -19,11 +17,8 @@
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/PlayerStates/MutationPlayerState.h"
 #include "MutateArena/System/AssetSubsystem.h"
-#include "MutateArena/Utils/LibraryCommon.h"
 #include "Components/CapsuleComponent.h"
-#include "Components/MAMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "GameFramework/CharacterMovementComponent.h"
 #include "Data/InputAsset.h"
 #include "Data/CharacterAsset.h"
 #include "Engine/GameInstance.h"
@@ -42,6 +37,8 @@ AMutantCharacter::AMutantCharacter(const FObjectInitializer& ObjectInitializer)
 	BloodColor = Colors::Green;
 
 	Tags.Add(ActorTags::MutantCharacter);
+
+	MutantMeleeComp = CreateDefaultSubobject<UMutantMeleeComponent>(TEXT("MutantMeleeComponent"));
 }
 
 void AMutantCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -66,8 +63,6 @@ void AMutantCharacter::BeginPlay()
 	GetMutantAsset();
 
 	UGameplayStatics::SpawnSoundAttached(MutantAsset->BornSound, GetMesh());
-    
-	SetMutantTraceObjectTypes();
 }
 
 const UMutantAsset* AMutantCharacter::GetMutantAsset()
@@ -121,21 +116,6 @@ void AMutantCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 void AMutantCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-
-	// 调试用 自动行走
-	// if (IsLocallyControlled())
-	// {
-	// 	AddMovementInput(GetActorForwardVector(), 1);
-	// }
-	
-	if (bIsRightHandAttacking)
-	{
-		PerformHandTrace(MutantAsset->TraceSockets_R, RightHandPreviousSocketLocations, true);
-	}
-	if (bIsLeftHandAttacking)
-	{
-		PerformHandTrace(MutantAsset->TraceSockets_L, LeftHandPreviousSocketLocations, false);
-	}
 }
 
 void AMutantCharacter::PossessedBy(AController* NewController)
@@ -198,7 +178,7 @@ void AMutantCharacter::OnLocalCharacterLevelChanged(const FOnAttributeChangeData
 	if (MutationController == nullptr) MutationController = Cast<AMutationController>(Controller);
 	if (MutationController && ASC)
 	{
-		MutationController->SetHUDSkill(ASC->GetTagCount(TAG_CD_MUTANT_SKILL) == 0 && Data.NewValue > 2.f);
+		MutationController->SetHUDSkill(ASC->GetTagCount(TAG_CD_MUTANT_SKILL) == 0 && Data.NewValue >= 2.f);
 	}
 
 	if (MutationController)
@@ -337,208 +317,6 @@ void AMutantCharacter::HeavyAttackButtonReleased(const FInputActionValue& Value)
 	}
 }
 
-void AMutantCharacter::RightHandAttackBegin()
-{
-	bIsRightHandAttacking = true;
-	RightHandHitEnemies.Empty();
-	RightHandPreviousSocketLocations.Empty();
-	bRightHandHasHitWall = false;
-	
-	if (USkeletalMeshComponent* TraceMesh = GetVisibleMesh())
-	{
-		for (const FName& SocketName : MutantAsset->TraceSockets_R)
-		{
-			RightHandPreviousSocketLocations.Add(SocketName, TraceMesh->GetSocketLocation(SocketName));
-		}
-	}
-}
-
-void AMutantCharacter::RightHandAttackEnd()
-{
-	bIsRightHandAttacking = false;
-}
-
-void AMutantCharacter::LeftHandAttackBegin()
-{
-	bIsLeftHandAttacking = true;
-	LeftHandHitEnemies.Empty();
-	LeftHandPreviousSocketLocations.Empty();
-	bLeftHandHasHitWall = false;
-	
-	if (USkeletalMeshComponent* TraceMesh = GetVisibleMesh())
-	{
-		for (const FName& SocketName : MutantAsset->TraceSockets_L)
-		{
-			LeftHandPreviousSocketLocations.Add(SocketName, TraceMesh->GetSocketLocation(SocketName));
-		}
-	}
-}
-
-void AMutantCharacter::LeftHandAttackEnd()
-{
-	bIsLeftHandAttacking = false;
-}
-
-void AMutantCharacter::ClearHitEnemies()
-{
-	RightHandHitEnemies.Empty();
-	LeftHandHitEnemies.Empty();
-	bRightHandHasHitWall = false;
-	bLeftHandHasHitWall = false;
-}
-
-void AMutantCharacter::SetMutantTraceObjectTypes()
-{
-	MutantObjectQueryParams = FCollisionObjectQueryParams();
-	
-	MutantObjectQueryParams.AddObjectTypesToQuery(ECC::MeshTeam1);
-	MutantObjectQueryParams.AddObjectTypesToQuery(ECC_WorldStatic);
-	MutantObjectQueryParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-}
-
-void AMutantCharacter::PerformHandTrace(const TArray<FName>& TraceSockets, TMap<FName, FVector>& PreviousSocketLocations, bool bIsRightHand)
-{
-	USkeletalMeshComponent* TraceMesh = GetVisibleMesh();
-	if (!TraceMesh) return;
-
-	for (const FName& SocketName : TraceSockets)
-	{
-		FVector CurrentLocation = TraceMesh->GetSocketLocation(SocketName);
-		
-		if (PreviousSocketLocations.Contains(SocketName))
-		{
-			FVector PreviousLocation = PreviousSocketLocations[SocketName];
-			FVector TraceDirection = (CurrentLocation - PreviousLocation).GetSafeNormal();
-
-			FHitResult HitResult;
-			FCollisionQueryParams QueryParams;
-			QueryParams.AddIgnoredActor(this);
-			QueryParams.bTraceComplex = true;
-			QueryParams.bReturnPhysicalMaterial = true; // 开启物理材质检测
-
-			float TraceRadius = bIsRightHand ? MutantAsset->TraceRadius_R : MutantAsset->TraceRadius_L;
-			
-			FCollisionShape SphereShape = FCollisionShape::MakeSphere(TraceRadius);
-
-			bool bHit = GetWorld()->SweepSingleByObjectType(
-				HitResult,
-				PreviousLocation,
-				CurrentLocation,
-				FQuat::Identity,
-				MutantObjectQueryParams,
-				SphereShape,
-				QueryParams
-			);
-			
-			// 绘制胶囊体来可视化扫掠轨迹
-			// FVector TraceVector = CurrentLocation - PreviousLocation;
-			// float TraceDistance = TraceVector.Size();
-			// if (TraceDistance > UE_KINDA_SMALL_NUMBER)
-			// {
-			//    FVector Center = PreviousLocation + TraceVector * 0.5f;
-			//    float HalfHeight = (TraceDistance * 0.5f) + TraceRadius;
-			//    FQuat CapsuleRot = FQuat::FindBetweenNormals(FVector::UpVector, TraceVector.GetSafeNormal());
-			//    DrawDebugCapsule(GetWorld(), Center, HalfHeight, TraceRadius, CapsuleRot, FColor::Red, false, 10.f, 0, 1.f);
-			// }
-			
-			if (bHit)
-			{
-				ProcessMutantHit(HitResult, TraceDirection, bIsRightHand);
-			}
-		}
-		
-		PreviousSocketLocations.Add(SocketName, CurrentLocation);
-	}
-}
-
-void AMutantCharacter::ProcessMutantHit(const FHitResult& HitResult, const FVector& TraceDirection, bool bIsRightHand)
-{
-	AActor* OtherActor = HitResult.GetActor();
-	UPrimitiveComponent* OtherComp = HitResult.GetComponent();
-
-	// 防止重复检测
-	TArray<AActor*>& TargetHitEnemies = bIsRightHand ? RightHandHitEnemies : LeftHandHitEnemies;
-	if (TargetHitEnemies.Contains(OtherActor)) return;
-	
-	TargetHitEnemies.Add(OtherActor);
-
-	float Damage = bIsLightAttack ? MutantAsset->LightAttackDamage : MutantAsset->HeavyAttackDamage;
-
-	if (OtherActor->ActorHasTag(ActorTags::HumanCharacter))
-	{
-		DropBlood(GetVisibleMesh(), OtherActor, OtherComp, Damage, HitResult);
-	}
-	else if (OtherComp && (OtherComp->GetCollisionObjectType() == ECC_WorldStatic || OtherComp->GetCollisionObjectType() == ECC_WorldDynamic))
-	{
-		// 处理击中墙体/静态网格体的贴花与音效，区分左右手确保单次挥击只触发一次击墙效果
-		if (bIsRightHand && !bRightHandHasHitWall)
-		{
-			bRightHandHasHitWall = true;
-			SpawnHitWallEffects(HitResult, TraceDirection);
-		}
-		else if (!bIsRightHand && !bLeftHandHasHitWall)
-		{
-			bLeftHandHasHitWall = true;
-			SpawnHitWallEffects(HitResult, TraceDirection);
-		}
-	}
-	
-	if (IsLocallyControlled())
-	{
-		ServerApplyDamage(OtherActor, Damage);
-	}
-}
-
-void AMutantCharacter::SpawnHitWallEffects(const FHitResult& HitResult, const FVector& TraceDirection)
-{
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
-	{
-		// 生成墙壁刀痕贴花
-		if (AssetSubsystem->CharacterCommonAsset->WallMarkDecal)
-		{
-			FVector ProjectionDirection = -HitResult.ImpactNormal;
-			FVector SurfaceTangent = FVector::VectorPlaneProject(TraceDirection, HitResult.ImpactNormal).GetSafeNormal();
-
-			FRotator DecalRotation = FRotationMatrix::MakeFromXY(ProjectionDirection, SurfaceTangent).Rotator();
-
-			UGameplayStatics::SpawnDecalAttached(
-				AssetSubsystem->CharacterCommonAsset->WallMarkDecal,
-				FVector(10.f, 20.f, 20.f), 
-				HitResult.GetComponent(),
-				NAME_None,
-				HitResult.ImpactPoint,
-				DecalRotation,
-				EAttachLocation::KeepWorldPosition,
-				10.f 
-			);
-		}
-
-		// 根据物理材质播放对应的击打音效
-		UMetaSoundSource* HitSound = nullptr;
-		switch (UGameplayStatics::GetSurfaceType(HitResult))
-		{
-		case EPhysicalSurface::SurfaceType1:
-			HitSound = AssetSubsystem->CharacterCommonAsset->HitWall_Concrete;
-			break;
-		case EPhysicalSurface::SurfaceType2:
-			HitSound = AssetSubsystem->CharacterCommonAsset->HitWall_Dirt;
-			break;
-		case EPhysicalSurface::SurfaceType3:
-			HitSound = AssetSubsystem->CharacterCommonAsset->HitWall_Metal;
-			break;
-		case EPhysicalSurface::SurfaceType4:
-			HitSound = AssetSubsystem->CharacterCommonAsset->HitWall_Wood;
-			break;
-		}
-
-		if (HitSound)
-		{
-			UGameplayStatics::PlaySoundAtLocation(GetWorld(), HitSound, HitResult.ImpactPoint);
-		}
-	}
-}
-
 void AMutantCharacter::ServerApplyDamage_Implementation(AActor* OtherActor, float Damage)
 {
 	if (bIsDead || OtherActor == nullptr) return;
@@ -565,42 +343,6 @@ void AMutantCharacter::ServerApplyDamage_Implementation(AActor* OtherActor, floa
 		this,
 		TAG_DAMAGE_MUTANT_ATTACK
 	);
-
-	// 是人类触发感染
-	if (AHumanCharacter* DamagedCharacter = Cast<AHumanCharacter>(OtherActor))
-	{
-		if (IsValid(DamagedCharacter) && !DamagedCharacter->bIsDead && !DamagedCharacter->bIsImmune)
-		{
-			ABaseController* DamagedController = Cast<ABaseController>(DamagedCharacter->GetController());
-			if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-			if (MutationMode)
-			{
-				MutationMode->GetInfect(DamagedCharacter, DamagedController, this, BaseController);
-			}
-		}
-	}
-}
-
-void AMutantCharacter::DropBlood(USkeletalMeshComponent* MeshComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, float Damage, const FHitResult& TraceHitResult)
-{
-	ABaseCharacter* OverlappedCharacter = Cast<ABaseCharacter>(OtherActor);
-
-	if (OverlappedCharacter == nullptr) return;
-
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
-
-	auto BloodEffectComponent = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-		GetWorld(),
-		CharacterCommonAsset->BloodEffect,
-		TraceHitResult.ImpactPoint,
-		TraceHitResult.ImpactNormal.Rotation()
-	);
-	if (BloodEffectComponent)
-	{
-		BloodEffectComponent->SetVariableInt(TEXT("Count"), ULibraryCommon::GetBloodParticleCount(Damage));
-		BloodEffectComponent->SetVariableLinearColor(TEXT("Color"), OverlappedCharacter->BloodColor);
-	}
 }
 
 void AMutantCharacter::OnDead()
@@ -633,62 +375,6 @@ void AMutantCharacter::ServerSelectMutant_Implementation(EMutantName TempMutantN
 	}
 }
 
-void AMutantCharacter::ApplySuppressionForce(FVector HitDirection, float PushStrength)
-{
-    if (!HasAuthority() || !GetCharacterMovement()) return;
-
-    if (GetCharacterMovement()->MovementMode == MOVE_Custom && 
-        GetCharacterMovement()->CustomMovementMode == CMOVE_Ladder)
-    {
-        return; 
-    }
-
-    float CurrentTime = GetWorld()->GetTimeSeconds();
-    if (CurrentTime - LastRepelTime < RepelCooldown) return; 
-    LastRepelTime = CurrentTime;
-
-    float BaseDuration = 0.16f;
-    ExecuteRootMotionPush(HitDirection, PushStrength, BaseDuration);
-
-    if (!IsLocallyControlled())
-    {
-        Client_PredictSuppressionForce(HitDirection, PushStrength);
-    }
-}
-
-void AMutantCharacter::Client_PredictSuppressionForce_Implementation(FVector HitDirection, float PushStrength)
-{
-    LastRepelTime = GetWorld()->GetTimeSeconds();
-    
-    // 计算单程网络延迟 (Ping)
-    float PingSeconds = 0.05f;
-    if (APlayerState* PS = GetPlayerState())
-    {
-        PingSeconds = PS->GetPingInMilliseconds() / 1000.f;
-    }
-
-    // 将原本的 0.2 秒扣除掉延迟时间
-    float AdjustedDuration = FMath::Max(0.01f, 0.2f - PingSeconds); // 使用AdjustedDuration避免客户端本地被击退又拉回
-
-    ExecuteRootMotionPush(HitDirection, PushStrength, AdjustedDuration);
-}
-
-void AMutantCharacter::ExecuteRootMotionPush(FVector HitDirection, float PushStrength, float Duration)
-{
-    FVector PushDir = HitDirection;
-    if (!PushDir.Normalize()) return;
-
-    TSharedPtr<FRootMotionSource_ConstantForce> SmoothPush = MakeShared<FRootMotionSource_ConstantForce>();
-	
-    SmoothPush->InstanceName = FName("HitSuppression");
-    SmoothPush->Force = PushDir * PushStrength; 
-    SmoothPush->Duration = Duration; // 使用传进来的动态时间
-    SmoothPush->AccumulateMode = ERootMotionAccumulateMode::Additive;
-    SmoothPush->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
-	
-    GetCharacterMovement()->ApplyRootMotionSource(SmoothPush);
-}
-
 bool AMutantCharacter::CanInteract(ABaseCharacter* Interactor)
 {
 	if (!bIsDead || bSuckedDry || !bKilledByMelee) return false;
@@ -700,7 +386,7 @@ bool AMutantCharacter::CanInteract(ABaseCharacter* Interactor)
 
 	if (AHumanCharacter* Human = Cast<AHumanCharacter>(Interactor))
 	{
-		if (Human->bIsImmune) return false;
+		if (Human->IsImmune()) return false;
 	}
 	
 	return true; 

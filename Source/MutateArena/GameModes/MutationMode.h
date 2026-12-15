@@ -96,14 +96,13 @@ protected:
 	void RandomMutate();
 
 public:
-	virtual float ModifyDamage(ABaseCharacter* DamagedChar, float InDamage, const FGameplayTagContainer& DamageTags) const override;
-	virtual void OnCharacterDamaged(ABaseCharacter* DamagedChar, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
+	virtual float ModifyDamage(AActor* DamagedActor, float InDamage, const FGameplayTagContainer& DamageTags) const override;
+	virtual void OnCharacterDamaged(AActor* DamagedActor, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState,
 		float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser) override;
-	virtual void OnCharacterKilled(ABaseCharacter* DamagedChar, AController* DamagedController, ABasePlayerState* DamagedState,
+	virtual void OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) override;
 
-	void GetInfect(AHumanCharacter* DamagedCharacter, ABaseController* DamagedController,
-		AMutantCharacter* AttackerCharacter, ABaseController* AttackerController);
+	void GetInfect(AHumanCharacter* DamagedCharacter, ABasePlayerState* DamagedState, ABasePlayerState* AttackerState, AActor* DamageCauser);
 
 	void SelectMutant(ACharacter* Character, AController* Controller);
 	void MutantRespawn(ACharacter* Character, ABaseController* BaseController, bool bKilledByMelee);

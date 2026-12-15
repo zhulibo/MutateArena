@@ -49,6 +49,8 @@ public:
 	UPROPERTY(VisibleAnywhere)
 	class UCombatComponent* CombatComp;
 	UPROPERTY(VisibleAnywhere)
+	class ULoadoutComponent* LoadoutComp;
+	UPROPERTY(VisibleAnywhere)
 	class URecoilComponent* RecoilComp;
 	UPROPERTY(VisibleAnywhere)
 	class UCrosshairComponent* CrosshairComp;
@@ -85,31 +87,15 @@ protected:
 	void SwapBetweenSlot1Slot2EquipmentButtonPressed(const FInputActionValue& Value);
 public:
 	void SendSwapEquipmentEvent(EEquipmentSlot TargetEquipmentSlot);
-	
-	void GiveOverlappingEquipment(class AEquipment* Equipment);
-	void GivePickupEquipment(class APickupEquipment* PickupEquipment);
-
-	// 标记初始背包是否已生成完毕，防止出生点有掉落武器时在 FinishSpawning 阶段误捡并锁死 bCanSwitchLoadout
-	bool bHasInitLoadout = false;
-	UPROPERTY()
-	bool bCanSwitchLoadout = true;
-	void TrySwitchLoadout();
 
 protected:
 	virtual void OnLocallyControllerReady() override;
 
-	void ApplyLoadout();
-	UFUNCTION(Server, Reliable)
-	void ServerSpawnEquipments(EEquipmentName Slot1, EEquipmentName Slot2, EEquipmentName Slot3, EEquipmentName Slot4);
-
 public:
 	virtual void OnDead() override;
 
-	UPROPERTY(ReplicatedUsing = OnRep_bIsImmune)
-	bool bIsImmune = false;
-	UFUNCTION()
+	bool IsImmune() const;
 	void BecomeImmune();
-	UFUNCTION()
-	void OnRep_bIsImmune();
+	void OnImmuneTagChanged(const FGameplayTag GameplayTag, int32 NewCount);
 	
 };

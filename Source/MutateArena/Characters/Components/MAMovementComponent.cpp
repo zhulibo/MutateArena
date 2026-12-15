@@ -1,11 +1,29 @@
 #include "MAMovementComponent.h"
 
+#include "AbilitySystemComponent.h"
+#include "FootstepComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerState.h"
+#include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/Utils/LibraryCombat.h"
 
 UMAMovementComponent::UMAMovementComponent()
 {
+}
+
+void UMAMovementComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (CharacterOwner)
+	{
+		CharacterOwner->GetCapsuleComponent()->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnLadderBeginOverlap);
+		CharacterOwner->GetCapsuleComponent()->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnLadderEndOverlap);
+	}
 }
 
 bool UMAMovementComponent::CanAttemptJump() const
@@ -227,4 +245,198 @@ void UMAMovementComponent::ApplyQuakeAirAccelerate(float DeltaTime, FVector Wish
 
    // 6. 将计算得出的纯净加速量应用到总速度上
    Velocity += AccelSpeed * WishDir;
+}
+
+void UMAMovementComponent::AddLadderMovementInput(const FVector2D& AxisVector)
+{
+	// 【梯子移动】：将 Y 轴的输入（W和S键）转换为世界坐标的 Z 轴 (UpVector)
+	CharacterOwner->AddMovementInput(FVector::UpVector, AxisVector.Y);
+
+	// 利用梯子自身的右方向，而不是玩家的右方向
+	if (CurrentLadder)
+	{
+		FVector PlayerRight = CharacterOwner->GetActorRightVector();
+		FVector LadderRight = CurrentLadder->GetActorRightVector();
+
+		// 点乘判断：如果梯子的右方向和玩家视角的右边相反（夹角大于90度），就把向量反转
+		// 这保证了无论梯子怎么摆放，你按 D 键永远是往你屏幕的右边走
+		if (FVector::DotProduct(PlayerRight, LadderRight) < 0.0f)
+		{
+			LadderRight = -LadderRight;
+		}
+
+		CharacterOwner->AddMovementInput(LadderRight, AxisVector.X);
+	}
+}
+
+void UMAMovementComponent::JumpOffLadder()
+{
+	ExitLadderAndJump();
+	if (!CharacterOwner->HasAuthority())
+	{
+		Server_JumpOffLadder();
+	}
+}
+
+void UMAMovementComponent::OnLadderBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex,
+                                                bool bFromSweep, const FHitResult& SweepResult)
+{
+	if (OtherActor && OtherActor->ActorHasTag(ActorTags::Ladder))
+	{
+		// 如果在冷却期内（刚跳下梯子），拒绝吸附
+		if (GetWorld()->GetTimeSeconds() < LadderGrabCooldown)
+		{
+			return;
+		}
+
+		// 防止顶部退后时被吸附的逻辑
+		float TriggerTopZ = OtherComp->Bounds.Origin.Z + OtherComp->Bounds.BoxExtent.Z;
+		float PlayerBottomZ = CharacterOwner->GetActorLocation().Z - CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		if (PlayerBottomZ >= TriggerTopZ - 10.0f) return;
+
+		if (CharacterOwner->HasAuthority() || CharacterOwner->IsLocallyControlled())
+		{
+			// 【45度掉落修复 1】：记录当前梯子
+			CurrentLadder = OtherActor;
+
+			SetMovementMode(MOVE_Custom, CMOVE_Ladder);
+			Velocity = FVector::ZeroVector;
+		}
+	}
+}
+
+void UMAMovementComponent::OnLadderEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	if (OtherActor && OtherActor->ActorHasTag(ActorTags::Ladder))
+	{
+		if (OtherActor == CurrentLadder)
+		{
+			CurrentLadder = nullptr;
+		}
+
+		if (CharacterOwner->HasAuthority() || CharacterOwner->IsLocallyControlled())
+		{
+			SetMovementMode(MOVE_Falling);
+			if (Velocity.Z > 0)
+			{
+				FVector PushForward = CharacterOwner->GetActorForwardVector() * 300.0f;
+				Velocity += PushForward;
+			}
+		}
+	}
+}
+
+void UMAMovementComponent::Server_JumpOffLadder_Implementation()
+{
+	ExitLadderAndJump();
+}
+
+void UMAMovementComponent::ExitLadderAndJump()
+{
+	ABaseCharacter* BaseChar = Cast<ABaseCharacter>(CharacterOwner);
+	SetMovementMode(MOVE_Falling);
+	// 给一个脱离梯子的初速度
+	FVector JumpVelocity = FVector::UpVector * BaseChar->GetJumpZVelocity() + BaseChar->GetActorForwardVector() * -400.f;
+	Velocity = JumpVelocity;
+
+	// 设置 0.3 秒的梯子吸附冷却期，这样身体在被弹开的瞬间，即使还在 TriggerBox 里，也不会再次触发重叠吸附
+	LadderGrabCooldown = GetWorld()->GetTimeSeconds() + 0.3f;
+}
+
+void UMAMovementComponent::HandleFallDamage()
+{
+	float DamageRate = CalcFallDamageRate();
+	if (DamageRate <= 0.f) return;
+
+	ABaseCharacter* BaseChar = Cast<ABaseCharacter>(CharacterOwner);
+	if (BaseChar->HasAuthority())
+	{
+		if (UAbilitySystemComponent* ASC = BaseChar->GetAbilitySystemComponent())
+		{
+			FGameplayCueParameters CueParams;
+			CueParams.Location = BaseChar->GetActorLocation();
+			ASC->ExecuteGameplayCue(TAG_GC_CHARACTER_OUCH, CueParams);
+		}
+		ULibraryCombat::ApplyDamage(BaseChar, BaseChar->GetMaxHealth() * DamageRate, BaseChar->GetController(), BaseChar, TAG_DAMAGE_FALL);
+	}
+	else if (BaseChar->IsLocallyControlled())
+	{
+		BaseChar->FootstepComp->PlayOuchSound();
+	}
+}
+
+// 计算跌落伤害比例
+float UMAMovementComponent::CalcFallDamageRate() const
+{
+	// 获取落地瞬间的绝对速度与重力
+	float VelocityZ = FMath::Abs(Velocity.Z);
+	float Gravity = FMath::Abs(GetGravityZ());
+
+	// 根据物理公式 h = v^2 / 2g 计算等效掉落高度
+	float FallHeightCm = (VelocityZ * VelocityZ) / (2.f * Gravity);
+	// 将高度转换为米
+	float DiffHighMeter = FallHeightCm / 100.f;
+
+	float DamageRate = 0.f;
+
+	// 只有当高度大于等于 4.4 米时才计算伤害
+	if (DiffHighMeter >= 4.4f)
+	{
+		FVector2D HeightRange(4.4f, 8.0f);
+		FVector2D DamageRange(0.05f, 0.15f);
+
+		DamageRate = FMath::GetMappedRangeValueClamped(HeightRange, DamageRange, DiffHighMeter);
+	}
+
+	return DamageRate;
+}
+
+void UMAMovementComponent::ApplySuppressionForce(FVector HitDirection, float PushStrength)
+{
+	if (!CharacterOwner->HasAuthority() || IsOnLadder()) return;
+
+	float CurrentTime = GetWorld()->GetTimeSeconds();
+	if (CurrentTime - LastRepelTime < RepelCooldown) return;
+	LastRepelTime = CurrentTime;
+
+	float BaseDuration = 0.16f;
+	ExecuteRootMotionPush(HitDirection, PushStrength, BaseDuration);
+
+	if (!CharacterOwner->IsLocallyControlled())
+	{
+		Client_PredictSuppressionForce(HitDirection, PushStrength);
+	}
+}
+
+void UMAMovementComponent::Client_PredictSuppressionForce_Implementation(FVector HitDirection, float PushStrength)
+{
+	LastRepelTime = GetWorld()->GetTimeSeconds();
+
+	// 计算单程网络延迟 (Ping)
+	float PingSeconds = 0.05f;
+	if (APlayerState* PS = CharacterOwner->GetPlayerState())
+	{
+		PingSeconds = PS->GetPingInMilliseconds() / 1000.f;
+	}
+
+	// 将原本的 0.2 秒扣除掉延迟时间，避免客户端本地被击退又拉回
+	float AdjustedDuration = FMath::Max(0.01f, 0.2f - PingSeconds);
+
+	ExecuteRootMotionPush(HitDirection, PushStrength, AdjustedDuration);
+}
+
+void UMAMovementComponent::ExecuteRootMotionPush(FVector HitDirection, float PushStrength, float Duration)
+{
+	FVector PushDir = HitDirection;
+	if (!PushDir.Normalize()) return;
+
+	TSharedPtr<FRootMotionSource_ConstantForce> SmoothPush = MakeShared<FRootMotionSource_ConstantForce>();
+
+	SmoothPush->InstanceName = FName("HitSuppression");
+	SmoothPush->Force = PushDir * PushStrength;
+	SmoothPush->Duration = Duration;
+	SmoothPush->AccumulateMode = ERootMotionAccumulateMode::Additive;
+	SmoothPush->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+
+	ApplyRootMotionSource(SmoothPush);
 }

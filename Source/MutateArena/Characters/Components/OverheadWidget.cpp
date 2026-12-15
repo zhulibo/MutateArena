@@ -106,7 +106,7 @@ void UOverheadWidget::InitOverheadWidget()
 			{
 				if (AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(BaseCharacter.Get()))
 				{
-					if (HumanCharacter->bIsImmune)
+					if (HumanCharacter->IsImmune())
 					{
 						TeamColor = Colors::Yellow;
 					}

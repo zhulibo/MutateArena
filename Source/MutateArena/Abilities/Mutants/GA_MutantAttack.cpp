@@ -5,6 +5,7 @@
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "MutateArena/Characters/MutantCharacter.h"
+#include "MutateArena/Characters/Components/MutantMeleeComponent.h"
 #include "MutateArena/Characters/Data/CharacterAsset.h"
 #include "MutateArena/System/GameplayTags.h"
 
@@ -168,7 +169,7 @@ void UGA_MutantAttack::OnFirstSectionEnd(FGameplayEventData Payload)
 	// 第一段挥爪结束，清空已命中列表，让接下来的第二段挥爪能再次对同一目标造成伤害和贴花
 	if (AMutantCharacter* MutantChar = Cast<AMutantCharacter>(CurrentActorInfo->AvatarActor.Get()))
 	{
-		MutantChar->ClearHitEnemies();
+		MutantChar->MutantMeleeComp->ClearHitEnemies();
 	}
 
 	// 若玩家在第一段期间就已经松开了左键（点按轻击），直接结束技能，打断后续的第二段动画
@@ -185,7 +186,7 @@ void UGA_MutantAttack::OnMontageCompleted()
 	// 两段轻击全部播完：若玩家仍按住左键不放，清空命中列表并无缝开启下一轮挥爪
 	if (MutantChar && bIsLightAttack && !bAttackButtonReleased)
 	{
-		MutantChar->ClearHitEnemies();
+		MutantChar->MutantMeleeComp->ClearHitEnemies();
 		PlayAttackMontage(); 
 	}
 	else
@@ -239,9 +240,9 @@ void UGA_MutantAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const
 			}
 		}
 
-		MutantChar->RightHandAttackEnd();
-		MutantChar->LeftHandAttackEnd();
-		MutantChar->ClearHitEnemies();
+		MutantChar->MutantMeleeComp->RightHandAttackEnd();
+		MutantChar->MutantMeleeComp->LeftHandAttackEnd();
+		MutantChar->MutantMeleeComp->ClearHitEnemies();
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
