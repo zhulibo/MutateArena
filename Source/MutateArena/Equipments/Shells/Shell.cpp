@@ -93,30 +93,19 @@ void AShell::ReturnToPool()
 
 void AShell::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
-	// 立即关闭碰撞回调通知，确保每颗弹壳落地只触发一次音效与射线检测
+	// 立即关闭碰撞回调通知，确保每颗弹壳首次碰撞只触发一次音效与射线检测
 	ShellMesh->SetNotifyRigidBodyCollision(false);
 
 	FHitResult HitResult;
-	FVector Start = GetActorLocation();
-	FVector End = Start - FVector(0.f, 0.f, 100.f);
+	// 沿碰撞法线反向射向被撞表面，兼容侧壁、顶面、斜面等任意朝向的碰撞
+	const FVector Start = Hit.ImpactPoint + Hit.ImpactNormal * 10.f;
+	const FVector End = Hit.ImpactPoint - Hit.ImpactNormal * 10.f;
 
 	FCollisionQueryParams Params;
 	Params.bReturnPhysicalMaterial = true;
 	Params.AddIgnoredActor(this);
 
-	FCollisionObjectQueryParams ObjectQueryParams;
-	ObjectQueryParams.AddObjectTypesToQuery(ECC_WorldStatic);
-	ObjectQueryParams.AddObjectTypesToQuery(ECC_WorldDynamic);
-
-	GetWorld()->LineTraceSingleByObjectType(
-		HitResult,
-		Start,
-		End,
-		ObjectQueryParams,
-		Params
-	);
-
-	if (HitResult.bBlockingHit)
+	if (OtherComp && OtherComp->LineTraceComponent(HitResult, Start, End, Params))
 	{
 		UMetaSoundSource* Sound = nullptr;
 		switch (UGameplayStatics::GetSurfaceType(HitResult))

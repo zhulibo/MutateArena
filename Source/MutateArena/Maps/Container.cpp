@@ -1,5 +1,6 @@
 #include "Container.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/CollisionProfile.h"
 
 AContainer::AContainer()
 {
@@ -7,18 +8,23 @@ AContainer::AContainer()
 
 	BodyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BodyMesh"));
 	RootComponent = BodyMesh;
+	BodyMesh->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 
 	FrontLeftDoor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FrontLeftDoor"));
 	FrontLeftDoor->SetupAttachment(RootComponent);
+	FrontLeftDoor->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 
 	FrontRightDoor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FrontRightDoor"));
 	FrontRightDoor->SetupAttachment(RootComponent);
+	FrontRightDoor->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 
 	BackLeftDoor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BackLeftDoor"));
 	BackLeftDoor->SetupAttachment(RootComponent);
+	BackLeftDoor->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 
 	BackRightDoor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BackRightDoor"));
 	BackRightDoor->SetupAttachment(RootComponent);
+	BackRightDoor->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 }
 
 void AContainer::OnConstruction(const FTransform& Transform)

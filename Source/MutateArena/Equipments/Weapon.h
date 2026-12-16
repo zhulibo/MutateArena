@@ -22,7 +22,7 @@ public:
 	virtual void SetState(EEquipmentState NewState) override;
 	virtual void OnRep_EquipmentState(EEquipmentState OldState) override;
 	virtual void HandleDrop() override;
-	
+
 	UPROPERTY(Transient)
 	TObjectPtr<const UFragWeapon> FragWeapon = nullptr;
 

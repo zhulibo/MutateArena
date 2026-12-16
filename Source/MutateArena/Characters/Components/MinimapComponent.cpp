@@ -68,9 +68,6 @@ void UMinimapComponent::StartCapture()
 	BaseChar->MinimapCapture->ProjectionType = ECameraProjectionMode::Perspective;
 	BaseChar->MinimapCapture->FOVAngle = MinimapConstants::FOV;
 
-	// TODO 每帧开启会导致骨骼网格体开启了Nanite的角色没有动画
-	// BaseChar->MinimapCapture->bCaptureEveryFrame = true;
-
 	BaseChar->MinimapCapture->bAlwaysPersistRenderingState = true; // 保留渲染状态（曝光/Lumen历史等）
 	DeferredFrames = 0;
 	AvgFrameTime = 0.0;
