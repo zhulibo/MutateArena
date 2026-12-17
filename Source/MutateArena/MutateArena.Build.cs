@@ -50,6 +50,7 @@ public class MutateArena : ModuleRules
 				"UMG",
 				"CommonUI",
 				"RHI",
+				"RenderCore",
 				"EOSSDK",
 				"EOSShared",
 			}

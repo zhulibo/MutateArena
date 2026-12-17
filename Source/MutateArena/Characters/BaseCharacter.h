@@ -135,7 +135,7 @@ public:
 
 	// ICombatTarget
 	virtual bool IsCombatTargetDead() const override { return bIsDead; }
-	virtual void NotifyCombatHurt(float TakenDamage, const FVector& CauserLocation) override;
+	virtual void NotifyCombatHurt(float TakenDamage, const FVector& SourceLocation, FGameplayTag DamageTag) override;
 	virtual void HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection) override;
 
 	// 原生 TakeDamage 误用哨兵：角色伤害必须走 ULibraryCombat / GAS
@@ -150,8 +150,12 @@ public:
 	float GetJumpZVelocity();
 	float GetBodyResistance();
 
-	UPROPERTY()
+	UPROPERTY(EditAnywhere, Category = "Hurt")
 	FColor BloodColor;
+	// 屏幕血滴尺寸映射的单发参考伤害区间 [最小血滴伤害, 最大血滴伤害]
+	UPROPERTY(EditAnywhere, Category = "Hurt")
+	FVector2D HurtDamageRange = FVector2D(8.f, 65.f);
+	virtual bool IsAimingDownSights() const { return false; }
 
 	// 懒加载角色数据资产（PossessedBy 可能早于 BeginPlay，客户端 Multicast 也可能早于 BeginPlay）
 	virtual const UCharacterAsset* GetCharacterAsset() PURE_VIRTUAL(ABaseCharacter::GetCharacterAsset, return nullptr;);

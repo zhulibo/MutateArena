@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "UObject/Interface.h"
 #include "CombatTarget.generated.h"
 
@@ -19,6 +20,6 @@ class MUTATEARENA_API ICombatTarget
 
 public:
 	virtual bool IsCombatTargetDead() const = 0;
-	virtual void NotifyCombatHurt(float TakenDamage, const FVector& CauserLocation) = 0;
+	virtual void NotifyCombatHurt(float TakenDamage, const FVector& SourceLocation, FGameplayTag DamageTag) = 0;
 	virtual void HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection) = 0;
 };

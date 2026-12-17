@@ -35,6 +35,7 @@ AMutantCharacter::AMutantCharacter(const FObjectInitializer& ObjectInitializer)
 	PrimaryActorTick.bCanEverTick = true;
 
 	BloodColor = Colors::Green;
+	HurtDamageRange = FVector2D(40.f, 100.f);
 
 	Tags.Add(ActorTags::MutantCharacter);
 

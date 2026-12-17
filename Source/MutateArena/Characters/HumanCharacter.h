@@ -38,6 +38,7 @@ public:
 	TObjectPtr<UGroomComponent> MustacheComp;
 
 	virtual USkeletalMeshComponent* GetMesh3P() const override { return BodyMesh; }
+	virtual bool IsAimingDownSights() const override;
 	
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PostInitializeComponents() override;

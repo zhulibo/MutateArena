@@ -1,0 +1,252 @@
+#pragma once
+
+float BloodNoiseHash21(float2 p)
+{
+	p = frac(p * float2(123.34f, 456.21f));
+	p += dot(p, p + 45.32f);
+	return frac(p.x * p.y);
+}
+
+// 返回 [-1, 1] 区间平滑二维值噪声
+float BloodNoiseEval(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	float2 u = f * f * (3.0f - 2.0f * f);
+
+	float a = BloodNoiseHash21(i);
+	float b = BloodNoiseHash21(i + float2(1.0f, 0.0f));
+	float c = BloodNoiseHash21(i + float2(0.0f, 1.0f));
+	float d = BloodNoiseHash21(i + float2(1.0f, 1.0f));
+
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y) * 2.0f - 1.0f;
+}
+
+// 屏幕受伤镜头血滴后处理求值：返回折射 UV 偏移，同时输出透射率与散射高光
+float2 EvaluateScreenBloodDrops(
+	float2 UV,
+	float2 ViewSize,
+	Texture2D DropDataTex,
+	float ActiveDropCount,
+	float CurrentTime,
+	float AimSafeBoost,
+	out float3 Transmittance,
+	out float3 InScatter)
+{
+	Transmittance = float3(1.0f, 1.0f, 1.0f);
+	InScatter = float3(0.0f, 0.0f, 0.0f);
+
+	int Count = min(int(ActiveDropCount + 0.5f), 32);
+	if (Count <= 0)
+	{
+		return float2(0.0f, 0.0f);
+	}
+
+	float Aspect = (ViewSize.y > 1.0f) ? (ViewSize.x / ViewSize.y) : 1.7778f;
+	// 统一转换到以屏幕高度为基准的度量空间，避免宽屏椭圆变形
+	float2 P = float2(UV.x * Aspect, UV.y);
+
+	float MergedSDF = 10.0f;
+	float3 BlendedColor = float3(0.4f, 0.0f, 0.0f);
+	float BlendedWetness = 0.0f;
+	float BlendedRefR = 0.02f;
+	float BlendedAlpha = 0.0f;
+	float BlendedToneVar = 0.0f;
+
+	float StainOverlapAccum = 0.0f;
+	float NearDropAccum = 0.0f;
+	float CollarAccum = 0.0f;
+	float3 StainColorSum = float3(0.0f, 0.0f, 0.0f);
+	float StainWeightSum = 0.0f;
+
+	[loop]
+	for (int i = 0; i < Count; ++i)
+	{
+		float4 D0 = DropDataTex.Load(int3(i, 0, 0)); // PosX, PosY, Radius, Seed
+		float4 D1 = DropDataTex.Load(int3(i, 1, 0)); // ColorR, ColorG, ColorB, SpawnTime
+		float4 D2 = DropDataTex.Load(int3(i, 2, 0)); // Stretch, AngleRad, WarpAmp, LifeDuration
+
+		float Age = CurrentTime - D1.w;
+		float Life = max(D2.w, 0.1f);
+		if (Age < 0.0f || Age >= Life)
+		{
+			continue;
+		}
+
+		float LifeRatio = Age / Life;
+
+		// 撞击瞬间快速摊开；前 0.35s 附着停滞，之后在完整寿命内极缓慢黏稠下滑
+		float BaseR = D0.z;
+		float ImpactScale = 1.0f - 0.38f * exp(-Age * 65.0f);
+		float HeavyFactor = saturate((BaseR - 0.013f) / 0.012f);
+		float SlowSlide = saturate((Age - 0.35f) / max(Life, 1.0f));
+		float GravitySlideY = HeavyFactor * (0.4f * SlowSlide + 0.6f * SlowSlide * SlowSlide) * 0.0075f;
+		float2 Center = float2(D0.x * Aspect, D0.y + GravitySlideY);
+
+		float R = BaseR * ImpactScale;
+		float Stretch = max(D2.x, 0.5f);
+		// 包围盒需完整容纳放大偏移并羽化后的底层实心血渍，避免方形裁切边（使用稳定 BaseR 防弹跳裁切）
+		float MaxBound = BaseR * max(Stretch, 1.0f) * 7.2f;
+		float2 Delta = P - Center;
+
+		if (abs(Delta.x) > MaxBound || abs(Delta.y) > MaxBound)
+		{
+			continue;
+		}
+
+		float s, c;
+		sincos(D2.y, s, c);
+		float2 LocalP = float2(Delta.x * c + Delta.y * s, -Delta.x * s + Delta.y * c);
+		LocalP.x /= Stretch;
+
+		// 大血滴随极其缓慢的下滑轻微水滴化（上窄下宽）
+		float Teardrop = 1.0f - clamp(Delta.y / max(R, 0.001f), -1.0f, 1.0f) * (0.10f * HeavyFactor * SlowSlide);
+		LocalP.x *= Teardrop;
+
+		float Dist = length(LocalP);
+		float2 SeedVec = float2(frac(D0.w * 0.1031f) * 37.0f, frac(D0.w * 0.3183f) * 53.0f);
+		// 低频平滑轮廓噪波，保留液体表面张力的圆润边缘
+		float2 NoiseUV = (LocalP / max(R, 0.002f)) * 1.05f + SeedVec;
+		float N1 = BloodNoiseEval(NoiseUV);
+		float N2 = BloodNoiseEval(NoiseUV * 1.9f + 7.3f);
+
+		float RadialFade = saturate(Dist / max(R * 0.45f, 0.0005f));
+		float EffectiveR = R * max(1.0f + D2.z * RadialFade * (N1 * 0.82f + N2 * 0.18f), 0.45f);
+		float d = Dist - EffectiveR;
+
+		// 干涸期：轻度边缘收缩配合平滑淡出
+		float DryProgress = smoothstep(0.60f, 1.0f, LifeRatio);
+		d += DryProgress * R * (0.35f + 0.18f * (N1 * 0.5f + 0.5f));
+		float DropFade = (1.0f - DryProgress) * (1.0f - DryProgress * 0.5f);
+
+		// 适度延后氧化暗化，保留鲜润血色
+		float Oxidation = smoothstep(0.28f, 0.82f, LifeRatio);
+		float Luma = dot(D1.rgb, float3(0.299f, 0.587f, 0.114f));
+		float3 OxidizedCol = lerp(D1.rgb, float3(Luma, Luma * 0.82f, Luma * 0.65f), Oxidation * 0.28f) * lerp(1.0f, 0.50f, Oxidation);
+		float DropWetness = (1.0f - Oxidation * 0.80f) * (1.0f - DryProgress);
+
+		// 底层虚焦实心错位血渍：基于稳定 BaseR 计算，脱离 ImpactScale 剧烈弹跳并按 0.28s 柔和渐显防闪烁
+		float StainAng1 = frac(D0.w * 0.3719f) * 6.28318f;
+		float StainOffDist1 = BaseR * lerp(0.55f, 1.30f, frac(D0.w * 0.6183f));
+		float2 StainPos1 = LocalP - float2(cos(StainAng1), sin(StainAng1)) * StainOffDist1;
+		float DistS1 = length(StainPos1);
+		float StainRad1 = BaseR * lerp(2.35f, 3.25f, frac(D0.w * 0.2371f));
+		float SN1 = BloodNoiseEval((StainPos1 / max(BaseR * 1.4f, 0.003f)) + SeedVec * 0.57f);
+		float EffStainRad1 = StainRad1 * max(1.0f + 0.28f * saturate(DistS1 / max(BaseR * 0.8f, 0.002f)) * SN1, 0.50f);
+		float dStain1 = DistS1 - EffStainRad1;
+
+		float StainAng2 = StainAng1 + lerp(1.7f, 4.4f, frac(D0.w * 0.8191f));
+		float StainOffDist2 = BaseR * lerp(0.95f, 1.75f, frac(D0.w * 0.4913f));
+		float2 StainPos2 = LocalP - float2(cos(StainAng2), sin(StainAng2)) * StainOffDist2;
+		float DistS2 = length(StainPos2);
+		float StainRad2 = BaseR * lerp(1.65f, 2.35f, frac(D0.w * 0.7537f));
+		float SN2 = BloodNoiseEval((StainPos2 / max(BaseR * 1.2f, 0.003f)) + SeedVec * 0.91f + 9.1f);
+		float EffStainRad2 = StainRad2 * max(1.0f + 0.26f * saturate(DistS2 / max(BaseR * 0.6f, 0.002f)) * SN2, 0.50f);
+		float dStain2 = DistS2 - EffStainRad2;
+
+		// 同滴派生的主副血渍先平滑合并为整片，再以居中柔边羽化与 0.28s 柔和渐显
+		float kLocal = max(BaseR * 0.85f, 0.010f);
+		float hStain = saturate(0.5f + 0.5f * (dStain2 - dStain1) / kLocal);
+		float dDropStain = lerp(dStain2, dStain1, hStain) - kLocal * hStain * (1.0f - hStain);
+		dDropStain += DryProgress * BaseR * 0.65f;
+
+		float StainFeatherOut = max(BaseR * 0.92f, 0.014f);
+		float StainFeatherIn = max(BaseR * 0.55f, 0.009f);
+		float StainRaw = smoothstep(StainFeatherOut, -StainFeatherIn, dDropStain);
+		float StainSoft = lerp(StainRaw, StainRaw * StainRaw, 0.45f);
+		float StainFadeIn = smoothstep(0.0f, 0.28f, Age);
+		float StainFade = StainFadeIn * DropFade * (1.0f - DryProgress * 0.35f);
+		float DropStainAlpha = StainSoft * StainFade;
+
+		StainOverlapAccum = 1.0f - (1.0f - StainOverlapAccum) * (1.0f - DropStainAlpha * 0.44f);
+		float NearDrop = exp(-max(d, 0.0f) / max(EffectiveR * 1.55f, 0.012f)) * DropFade;
+		NearDropAccum = max(NearDropAccum, NearDrop);
+		// 收紧血滴贴边微过渡，仅做轻度衔接而不撑大血滴轮廓
+		float DropCollar = exp(-max(d, 0.0f) / max(EffectiveR * 0.32f, 0.005f)) * DropFade;
+		CollarAccum = max(CollarAccum, DropCollar);
+		// 新鲜湿润血滴对底层血渍的染色权重更高，配合 StainFadeIn 平滑渗红不闪屏
+		float FreshColorWeight = DropStainAlpha * lerp(0.30f, 1.85f, DropWetness * StainFadeIn);
+		StainColorSum += OxidizedCol * FreshColorWeight;
+		StainWeightSum += FreshColorWeight;
+
+		// 上层血滴液态表面张力平滑融合半径，让同簇紧邻血滴拉出有机液膜桥接
+		float SmoothK = 0.020f;
+		float hBlend = saturate(0.5f + 0.5f * (d - MergedSDF) / SmoothK);
+		float NewMergedSDF = lerp(d, MergedSDF, hBlend) - SmoothK * hBlend * (1.0f - hBlend);
+
+		// 后生成的高优先级近战血滴叠加在旧血滴上时，表层优先取新血滴色泽与湿润度
+		float TopOverlay = saturate(-d / max(EffectiveR * 0.25f, 0.001f)) * 0.96f;
+		float PropWeight = (MergedSDF > 5.0f) ? 1.0f : max(1.0f - hBlend, TopOverlay);
+
+		BlendedColor = lerp(BlendedColor, OxidizedCol, PropWeight);
+		BlendedWetness = lerp(BlendedWetness, DropWetness, PropWeight);
+		BlendedRefR = lerp(BlendedRefR, EffectiveR, PropWeight);
+		BlendedAlpha = lerp(BlendedAlpha, DropFade, PropWeight);
+		BlendedToneVar = lerp(BlendedToneVar, N1, PropWeight);
+		MergedSDF = NewMergedSDF;
+	}
+
+	float3 StainColor = (StainWeightSum > 0.0001f) ? (StainColorSum / StainWeightSum) : BlendedColor;
+
+	// 上层血滴改为“向内柔化”，保持交汇柔和而不让血滴视觉膨胀变大
+	float EdgeOut = max(2.8f / max(ViewSize.y, 720.0f), BlendedRefR * 0.12f);
+	float EdgeIn = max(5.5f / max(ViewSize.y, 720.0f), BlendedRefR * 0.36f);
+	float RawCoverage = smoothstep(EdgeOut, -EdgeIn, MergedSDF);
+
+	// 准星中心净空保护（开镜瞄准时平滑扩大净空半径）
+	float CenterDist = length(P - float2(0.5f * Aspect, 0.5f));
+	float SafeInner = lerp(0.18f, 0.28f, saturate(AimSafeBoost));
+	float SafeOuter = lerp(0.28f, 0.44f, saturate(AimSafeBoost));
+	float CenterMask = smoothstep(SafeInner, SafeOuter, CenterDist);
+
+	float CoreCoverage = RawCoverage * CenterMask * BlendedAlpha;
+	// 去掉独立外扩裙边，仅保留紧贴边缘的微弱浓度乘数加成，同时整体降低透明度减轻视野干扰
+	float StainDepthBoost = lerp(0.58f, 1.10f, NearDropAccum) + CollarAccum * 0.16f;
+	float StainCoverage = saturate(StainOverlapAccum * StainDepthBoost * 0.46f) * CenterMask;
+	float TotalVis = max(CoreCoverage, StainCoverage);
+
+	// 纯平滑半球高度场，避免内部噪波凹凸产生麻点白斑
+	float NormDepth = saturate(-MergedSDF / max(BlendedRefR, 0.004f));
+	float Dome = sqrt(saturate(2.0f * NormDepth - NormDepth * NormDepth));
+
+	// ddx/ddy 必须在统一控制流下执行，避免早退像素出现偏导数边界伪影
+	float HeightField = Dome * RawCoverage;
+	float SlopeScale = max(ViewSize.y, 720.0f) * max(BlendedRefR, 0.008f) * 0.28f;
+	float2 Grad = clamp(float2(ddx(HeightField), ddy(HeightField)) * SlopeScale, -1.5f, 1.5f);
+
+	if (TotalVis <= 0.0001f)
+	{
+		return float2(0.0f, 0.0f);
+	}
+
+	float3 Normal = normalize(float3(-Grad.x, -Grad.y, 1.0f));
+
+	// 前景清晰浓稠血滴 + 底层实心错位虚焦血渍双层柔和融合
+	float CoreDensity = lerp(0.72f, 1.22f, Dome) * (0.92f + 0.10f * BlendedToneVar);
+	float StainNearFactor = saturate(NearDropAccum + CollarAccum * 0.16f);
+	float StainDensity = StainCoverage * lerp(0.72f, 1.18f, StainNearFactor);
+	float3 FinalColor = lerp(StainColor, BlendedColor, CoreCoverage);
+
+	float MaxChan = max(max(FinalColor.r, FinalColor.g), max(FinalColor.b, 0.001f));
+	float3 NormTint = FinalColor / MaxChan;
+	float TotalDensity = CoreDensity * CoreCoverage + StainDensity * (1.0f - CoreCoverage * 0.7f);
+	float3 Absorption = (1.0f - NormTint) * 3.8f + (1.0f - FinalColor) * 0.85f;
+	float3 BeerTrans = exp(-Absorption * (TotalDensity * 1.15f));
+	float BlendMask = saturate(CoreCoverage * 0.62f + StainCoverage * (1.0f - CoreCoverage * 0.62f));
+	Transmittance = lerp(float3(1.0f, 1.0f, 1.0f), BeerTrans, BlendMask);
+
+	// 鲜润深红/毒绿体色散射 + 克制柔和的湿润液面光泽（同步下调亮度与反光避免过于抢眼）
+	float3 BodyScatter = FinalColor * (CoreDensity * CoreCoverage * 0.13f + StainCoverage * lerp(0.05f, 0.10f, StainNearFactor));
+	float3 LightDir = normalize(float3(-0.35f, -0.55f, 0.75f));
+	float3 HalfVec = normalize(LightDir + float3(0.0f, 0.0f, 1.0f));
+	float Spec = pow(saturate(dot(Normal, HalfVec)), 18.0f) * 0.08f;
+	float InvNz = 1.0f - saturate(Normal.z);
+	float Fresnel = (InvNz * InvNz * InvNz) * 0.035f;
+	float3 WetHighlight = (Spec + Fresnel) * BlendedWetness * CoreCoverage * lerp(float3(1.0f, 1.0f, 1.0f), NormTint, 0.35f);
+
+	InScatter = BodyScatter + WetHighlight;
+
+	// 屏幕最外 2% 边缘衰减折射偏移防视口越界采样
+	float EdgeSafe = saturate(min(min(UV.x, 1.0f - UV.x), min(UV.y, 1.0f - UV.y)) / 0.02f);
+	return Normal.xy * (0.0095f * BlendedWetness * CoreCoverage * EdgeSafe);
+}

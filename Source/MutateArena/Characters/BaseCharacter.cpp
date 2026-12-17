@@ -751,9 +751,9 @@ void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection
 	OnDead();
 }
 
-void ABaseCharacter::NotifyCombatHurt(float TakenDamage, const FVector& CauserLocation)
+void ABaseCharacter::NotifyCombatHurt(float TakenDamage, const FVector& SourceLocation, FGameplayTag DamageTag)
 {
-	ScreenEffectComp->NotifyHurt(TakenDamage, CauserLocation);
+	ScreenEffectComp->NotifyHurt(TakenDamage, SourceLocation, DamageTag);
 }
 
 void ABaseCharacter::HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection)

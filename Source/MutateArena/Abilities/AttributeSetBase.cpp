@@ -5,6 +5,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "MutateArena/Abilities/MAGameplayEffectContext.h"
+#include "MutateArena/Equipments/Projectiles/Projectile.h"
 #include "MutateArena/GameModes/BaseMode.h"
 #include "MutateArena/Interfaces/CombatTarget.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
@@ -144,8 +145,33 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 		}
 
 		// 4. 触发受击者 1P 屏幕血迹与游戏模式受伤逻辑（加分、加怒气、击退、感染等）
-		const FVector CauserLoc = DamageCauser ? DamageCauser->GetActorLocation() : TargetActor->GetActorLocation();
-		CombatTarget->NotifyCombatHurt(TakenDamage, CauserLoc);
+		// 子弹命中时自身坐标已位于受击者体内，需取其发射起点；挂载在角色手上的近战武器取持有者位置；投掷爆炸物取自身爆炸中心
+		FVector HurtSourceLoc = TargetActor->GetActorLocation();
+		if (const AProjectile* Projectile = Cast<AProjectile>(DamageCauser))
+		{
+			HurtSourceLoc = Projectile->SpawnLocation;
+		}
+		else if (DamageCauser)
+		{
+			const AActor* AttachParent = DamageCauser->GetAttachParentActor();
+			HurtSourceLoc = AttachParent ? AttachParent->GetActorLocation() : DamageCauser->GetActorLocation();
+		}
+		else if (AttackerState && AttackerState->GetPawn())
+		{
+			HurtSourceLoc = AttackerState->GetPawn()->GetActorLocation();
+		}
+
+		FGameplayTag PrimaryDamageTag;
+		if (DamageTags.HasTag(TAG_DAMAGE_MUTANT_ATTACK)) PrimaryDamageTag = TAG_DAMAGE_MUTANT_ATTACK;
+		else if (DamageTags.HasTag(TAG_DAMAGE_MELEE)) PrimaryDamageTag = TAG_DAMAGE_MELEE;
+		else if (DamageTags.HasTag(TAG_DAMAGE_EQUIPMENT_THROWABLE)) PrimaryDamageTag = TAG_DAMAGE_EQUIPMENT_THROWABLE;
+		else if (DamageTags.HasTag(TAG_DAMAGE_EQUIPMENT_WEAPON)) PrimaryDamageTag = TAG_DAMAGE_EQUIPMENT_WEAPON;
+		else if (DamageTags.HasTag(TAG_DAMAGE_FALL)) PrimaryDamageTag = TAG_DAMAGE_FALL;
+		else if (DamageTags.HasTag(TAG_DAMAGE_ACIDRAIN)) PrimaryDamageTag = TAG_DAMAGE_ACIDRAIN;
+		else if (DamageTags.HasTag(TAG_DAMAGE_BLEED)) PrimaryDamageTag = TAG_DAMAGE_BLEED;
+
+		// 屏幕血滴按未钳制的实际命中伤害计算，避免残血致死一枪血滴过小
+		CombatTarget->NotifyCombatHurt(FinalDamage, HurtSourceLoc, PrimaryDamageTag);
 
 		ABaseMode* BaseMode = TargetActor->GetWorld()->GetAuthGameMode<ABaseMode>();
 		if (BaseMode)

@@ -44,6 +44,7 @@ AHumanCharacter::AHumanCharacter(const FObjectInitializer& ObjectInitializer)
 	Tags.Add(ActorTags::HumanCharacter);
 
 	BloodColor = Colors::Red;
+	HurtDamageRange = FVector2D(40.f, 100.f);
 
 	CombatComp = CreateDefaultSubobject<UCombatComponent>(TEXT("CombatComponent"));
 	LoadoutComp = CreateDefaultSubobject<ULoadoutComponent>(TEXT("LoadoutComponent"));
@@ -139,6 +140,11 @@ const UHumanAsset* AHumanCharacter::GetHumanAsset()
 const UCharacterAsset* AHumanCharacter::GetCharacterAsset()
 {
 	return GetHumanAsset();
+}
+
+bool AHumanCharacter::IsAimingDownSights() const
+{
+	return CombatComp && CombatComp->bIsAiming;
 }
 
 void AHumanCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
