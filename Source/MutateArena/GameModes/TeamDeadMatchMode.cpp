@@ -164,6 +164,8 @@ void ATeamDeadMatchMode::OnPostLogin(AController* Controller)
 	{
 		HandleSpawn(Controller);
 	}
+
+	BroadcastPlayerJoinMsg(Controller);
 }
 
 void ATeamDeadMatchMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
@@ -177,6 +179,7 @@ void ATeamDeadMatchMode::OnCharacterKilled(AActor* DamagedActor, AController* Da
 			TeamDeadMatchGameState->AddTeamScore(AttackerState->Team);
 		}
 
+		AttackerState->AddKill();
 		AttackerState->AddKillStreak();
 	}
 

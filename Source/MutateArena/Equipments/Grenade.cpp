@@ -13,6 +13,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/System/Chemistry/ChemistrySubsystem.h"
 #include "MutateArena/Utils/LibraryCombat.h"
 
 AGrenade::AGrenade()
@@ -76,6 +77,12 @@ void AGrenade::ServerExplode()
 		InstigatorController.Get(),
 		this
 	);
+
+	// 广播爆炸化学刺激（如驱散烟雾）
+	if (UChemistrySubsystem* ChemSys = GetWorld()->GetSubsystem<UChemistrySubsystem>())
+	{
+		ChemSys->BroadcastRadialStimulus(TAG_CHEM_ELEMENT_EXPLOSION, this, GetActorLocation(), FragGrenade->DamageOuterRadius, FragGrenade->Damage);
+	}
 
 	MulticastExplodeEffects();
 

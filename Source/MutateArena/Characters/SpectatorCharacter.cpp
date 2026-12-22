@@ -1,8 +1,9 @@
 #include "SpectatorCharacter.h"
 
-#include "CommonInputSubsystem.h"
+#include "BaseCharacter.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "Camera/PlayerCameraManager.h"
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "Data/InputAsset.h"
@@ -15,14 +16,40 @@
 #include "MutateArena/System/Storage/SaveGameSetting.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
 
-void ASpectatorCharacter::BeginPlay()
+ASpectatorCharacter::ASpectatorCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
-	Super::BeginPlay();
+	// 禁用 ADefaultPawn 旧版默认轴绑定，统一由 Enhanced Input 接管移动与视角
+	bAddDefaultMovementBindings = false;
+}
+
+void ASpectatorCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+	if (BaseController)
+	{
+		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
+		{
+			UISubsystem->OnViewTargetChange.RemoveAll(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void ASpectatorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+	if (BaseController)
+	{
+		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
+		{
+			UISubsystem->OnViewTargetChange.RemoveAll(this);
+			UISubsystem->OnViewTargetChange.AddUObject(this, &ThisClass::OnViewTargetChange);
+		}
+	}
 
 	if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 	if (AssetSubsystem == nullptr) return;
@@ -47,13 +74,11 @@ void ASpectatorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 	if (UEnhancedInputComponent* EIC = CastChecked<UEnhancedInputComponent>(PlayerInputComponent))
 	{
+		EIC->BindAction(InputAsset->MoveAction, ETriggerEvent::Triggered, this, &ThisClass::Move);
+		EIC->BindAction(InputAsset->JumpAction, ETriggerEvent::Triggered, this, &ThisClass::MoveUp);
+		EIC->BindAction(InputAsset->CrouchAction, ETriggerEvent::Triggered, this, &ThisClass::MoveDown);
 		EIC->BindAction(InputAsset->LookMouseAction, ETriggerEvent::Triggered, this, &ThisClass::LookMouse);
 		EIC->BindAction(InputAsset->LookStickAction, ETriggerEvent::Triggered, this, &ThisClass::LookStick);
-		
-		EIC->BindAction(InputAsset->ScoreboardAction, ETriggerEvent::Triggered, this, &ThisClass::ScoreboardButtonPressed);
-		EIC->BindAction(InputAsset->ScoreboardAction, ETriggerEvent::Completed, this, &ThisClass::ScoreboardButtonReleased);
-		EIC->BindAction(InputAsset->PauseMenuAction, ETriggerEvent::Triggered, this, &ThisClass::PauseMenuButtonPressed);
-		EIC->BindAction(InputAsset->TextChatAction, ETriggerEvent::Triggered, this, &ThisClass::TextChat);
 		
 		EIC->BindAction(InputAsset->SwitchPerspectiveAction, ETriggerEvent::Triggered, this, &ThisClass::SwitchPerspective);
 		EIC->BindAction(InputAsset->ViewNextAction, ETriggerEvent::Triggered, this, &ThisClass::ViewNextPlayer);
@@ -63,19 +88,35 @@ void ASpectatorCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInput
 
 void ASpectatorCharacter::SwitchPerspective(const FInputActionValue& Value)
 {
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
+	// 游戏未开始无法切到玩家视角
+	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
+	if (BaseGameState && BaseGameState->GetMatchState() == MatchState::WaitingToStart)
 	{
-		if (PerspectiveType == EPerspectiveType::FirstPerson)
-		{
-			PerspectiveType = EPerspectiveType::Free;
-			BaseController->ServerViewSelf();
-		}
-		else
-		{
-			PerspectiveType = EPerspectiveType::FirstPerson;
-			BaseController->ServerViewPrevPlayer();
-		}
+		return;
+	}
+
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+	if (!BaseController) return;
+
+	ABaseCharacter* TargetChar = Cast<ABaseCharacter>(BaseController->GetViewTarget());
+
+	// 循环顺序：第一人称 -> 第三人称 -> 自由视角 -> 第一人称
+	if (!TargetChar)
+	{
+		DesiredPlayerPerspective = EPerspectiveType::FirstPerson;
+		BaseController->ServerViewNextPlayer();
+	}
+	else if (PerspectiveType == EPerspectiveType::FirstPerson)
+	{
+		PerspectiveType = EPerspectiveType::ThirdPerson;
+		DesiredPlayerPerspective = EPerspectiveType::ThirdPerson;
+		AlignThirdPersonRotation(TargetChar);
+		TargetChar->RefreshFirstPersonViewMode();
+	}
+	else
+	{
+		// 切回自由视角时不在本地提前改写 PerspectiveType，交由 OnViewTargetChange 在确认切换后统一同步位置与状态
+		BaseController->ServerViewSelf();
 	}
 }
 
@@ -91,7 +132,8 @@ void ASpectatorCharacter::ViewPrevPlayer(const FInputActionValue& Value)
 	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
 	if (BaseController)
 	{
-		PerspectiveType = EPerspectiveType::FirstPerson;
+		// 第三人称观战下切换玩家保持第三人称；自由视角切玩家默认进入第一人称
+		DesiredPlayerPerspective = (PerspectiveType == EPerspectiveType::ThirdPerson) ? EPerspectiveType::ThirdPerson : EPerspectiveType::FirstPerson;
 		BaseController->ServerViewPrevPlayer();
 	}
 }
@@ -108,13 +150,80 @@ void ASpectatorCharacter::ViewNextPlayer(const FInputActionValue& Value)
 	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
 	if (BaseController)
 	{
-		PerspectiveType = EPerspectiveType::FirstPerson;
+		// 第三人称观战下切换玩家保持第三人称；自由视角切玩家默认进入第一人称
+		DesiredPlayerPerspective = (PerspectiveType == EPerspectiveType::ThirdPerson) ? EPerspectiveType::ThirdPerson : EPerspectiveType::FirstPerson;
 		BaseController->ServerViewNextPlayer();
 	}
 }
 
+void ASpectatorCharacter::OnViewTargetChange(AActor* NewViewTarget)
+{
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+
+	if (NewViewTarget == nullptr || NewViewTarget == this || NewViewTarget == BaseController)
+	{
+		if (PerspectiveType != EPerspectiveType::Free && BaseController && BaseController->PlayerCameraManager)
+		{
+			SetActorLocation(BaseController->PlayerCameraManager->GetCameraLocation());
+			BaseController->SetControlRotation(BaseController->PlayerCameraManager->GetCameraRotation());
+		}
+
+		PerspectiveType = EPerspectiveType::Free;
+		return;
+	}
+
+	if (ABaseCharacter* TargetChar = Cast<ABaseCharacter>(NewViewTarget))
+	{
+		PerspectiveType = (DesiredPlayerPerspective == EPerspectiveType::ThirdPerson) ? EPerspectiveType::ThirdPerson : EPerspectiveType::FirstPerson;
+
+		if (PerspectiveType == EPerspectiveType::ThirdPerson)
+		{
+			AlignThirdPersonRotation(TargetChar);
+		}
+
+		TargetChar->RefreshFirstPersonViewMode();
+	}
+}
+
+void ASpectatorCharacter::AlignThirdPersonRotation(AActor* TargetActor)
+{
+	if (!TargetActor) return;
+	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
+	if (!BaseController) return;
+
+	FRotator TargetRot = TargetActor->GetActorRotation();
+	TargetRot.Pitch = FMath::Clamp(ThirdPersonDefaultPitch, ThirdPersonMinPitch, ThirdPersonMaxPitch);
+	TargetRot.Roll = 0.f;
+	BaseController->SetControlRotation(TargetRot);
+}
+
+void ASpectatorCharacter::Move(const FInputActionValue& Value)
+{
+	if (PerspectiveType != EPerspectiveType::Free) return;
+
+	const FVector2D AxisVector = Value.Get<FVector2D>();
+	MoveForward(AxisVector.Y);
+	MoveRight(AxisVector.X);
+}
+
+void ASpectatorCharacter::MoveUp(const FInputActionValue& Value)
+{
+	if (PerspectiveType != EPerspectiveType::Free) return;
+
+	MoveUp_World(1.f);
+}
+
+void ASpectatorCharacter::MoveDown(const FInputActionValue& Value)
+{
+	if (PerspectiveType != EPerspectiveType::Free) return;
+
+	MoveUp_World(-1.f);
+}
+
 void ASpectatorCharacter::LookMouse(const FInputActionValue& Value)
 {
+	if (PerspectiveType == EPerspectiveType::FirstPerson) return;
+
 	FVector2D AxisVector = Value.Get<FVector2D>();
 	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
 	AddControllerYawInput(AxisVector.X * StorageSubsystem->CacheSetting->MouseSensitivity);
@@ -123,67 +232,10 @@ void ASpectatorCharacter::LookMouse(const FInputActionValue& Value)
 
 void ASpectatorCharacter::LookStick(const FInputActionValue& Value)
 {
+	if (PerspectiveType == EPerspectiveType::FirstPerson) return;
+
 	FVector2D AxisVector = Value.Get<FVector2D>();
 	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
 	AddControllerYawInput(AxisVector.X * StorageSubsystem->CacheSetting->ControllerSensitivity);
 	AddControllerPitchInput(AxisVector.Y * StorageSubsystem->CacheSetting->ControllerSensitivity);
-}
-
-void ASpectatorCharacter::ScoreboardButtonPressed(const FInputActionValue& Value)
-{
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
-	{
-		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
-		{
-			UISubsystem->ShowScoreboard.Broadcast(true);
-		}
-	}
-}
-
-void ASpectatorCharacter::ScoreboardButtonReleased(const FInputActionValue& Value)
-{
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
-	{
-		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
-		{
-			UISubsystem->ShowScoreboard.Broadcast(false);
-		}
-	}
-}
-
-void ASpectatorCharacter::PauseMenuButtonPressed(const FInputActionValue& Value)
-{
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
-	{
-		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
-		{
-			UISubsystem->ShowPauseMenu.Broadcast();
-		}
-	}
-}
-
-void ASpectatorCharacter::TextChat(const FInputActionValue& Value)
-{
-	// TODO 手柄暂未处理
-	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetWorld()->GetFirstLocalPlayerFromController()))
-	{
-		if (CommonInputSubsystem->GetCurrentInputType() != ECommonInputType::MouseAndKeyboard)
-		{
-			return;
-		}
-	}
-
-	if (BaseController == nullptr) BaseController = Cast<ABaseController>(Controller);
-	if (BaseController)
-	{
-		BaseController->FocusUI();
-		
-		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
-		{
-			UISubsystem->ShowTextChat.Broadcast();
-		}
-	}
 }

@@ -10,8 +10,6 @@
 
 class USceneCaptureComponent2D;
 class UCharacterAsset;
-class AWaterPool;
-enum class ECommonInputType : uint8;
 
 UCLASS(Abstract)
 class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface, public IGameplayCueInterface, public ICombatTarget
@@ -88,11 +86,6 @@ protected:
 	UPROPERTY()
 	class ABaseController* BaseController;
 	
-	UFUNCTION()
-	void OnInputMethodChanged(ECommonInputType TempInputType);
-	UFUNCTION(Server, Unreliable)
-	void ServerSetInputType(ECommonInputType TempInputType);
-	
 public:
 	// 标准行走速度参考值，用于计算行走动画播放速度。
 	UPROPERTY()
@@ -117,6 +110,9 @@ public:
 	bool bIsCurrentViewTarget = false;
 	virtual void BecomeViewTarget(APlayerController* PC) override;
 	virtual void EndViewTarget(APlayerController* PC) override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+	bool IsLocalThirdPersonSpectating() const;
+	void RefreshFirstPersonViewMode();
 protected:
 	void UpdateFirstPersonPitch(float DeltaTime);
 	virtual void SetFirstPersonViewMode(bool bFirstPerson);
@@ -136,7 +132,7 @@ public:
 	// ICombatTarget
 	virtual bool IsCombatTargetDead() const override { return bIsDead; }
 	virtual void NotifyCombatHurt(float TakenDamage, const FVector& SourceLocation, FGameplayTag DamageTag) override;
-	virtual void HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection) override;
+	virtual void HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection, AActor* KillerActor = nullptr, const FVector& SourceLocation = FVector::ZeroVector) override;
 
 	// 原生 TakeDamage 误用哨兵：角色伤害必须走 ULibraryCombat / GAS
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
@@ -155,6 +151,9 @@ public:
 	// 屏幕血滴尺寸映射的单发参考伤害区间 [最小血滴伤害, 最大血滴伤害]
 	UPROPERTY(EditAnywhere, Category = "Hurt")
 	FVector2D HurtDamageRange = FVector2D(8.f, 65.f);
+	// 近战刀伤/爪伤屏幕血痕映射的参考伤害区间 [轻击参考伤害, 重击参考伤害]
+	UPROPERTY(EditAnywhere, Category = "Hurt")
+	FVector2D MeleeHurtDamageRange = FVector2D(40.f, 400.f);
 	virtual bool IsAimingDownSights() const { return false; }
 
 	// 懒加载角色数据资产（PossessedBy 可能早于 BeginPlay，客户端 Multicast 也可能早于 BeginPlay）
@@ -180,7 +179,9 @@ public:
 	virtual void OnRep_bIsDead();
 	UFUNCTION()
 	virtual void OnDead();
-	void Die(const FVector& HitLocation = FVector::ZeroVector, const FVector& HitDirection = FVector::ZeroVector);
+	void Die(const FVector& HitLocation = FVector::ZeroVector, const FVector& HitDirection = FVector::ZeroVector, AActor* KillerActor = nullptr, const FVector& SourceLocation = FVector::ZeroVector);
+	bool CanManuallyOrbitDeathCamera() const;
+	void NotifyDeathCameraManualControl();
 
 protected:
 	// 死亡时由服务端写入，用于布娃娃冲量（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
@@ -188,6 +189,44 @@ protected:
 	FVector_NetQuantizeNormal DeathHitDirection;
 	UPROPERTY(Replicated)
 	FVector_NetQuantize DeathHitLocation;
+	// 死亡时由服务端写入，用于死亡相机初始转向击杀者（与 bIsDead 同帧复制，客户端 OnRep_bIsDead 时已就绪）
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> DeathKillerActor = nullptr;
+	UPROPERTY(Replicated)
+	FVector_NetQuantize DeathSourceLocation = FVector::ZeroVector;
+
+	// 死亡第三人称轨道相机参数（在 CalcCamera 中围绕 GetMesh3P()->Bounds.Origin 虚拟轨道计算，无需改动 Camera 挂载）
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraArmLength = 220.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraPivotZOffset = 45.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraProbeSize = 12.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraMinPitch = -75.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraMaxPitch = 75.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraDefaultPitch = -25.f;
+	// 自动转向击杀者时的俯仰角上限（保持略微俯视，避免平地击杀时反向拉臂把相机压到地面擦地抖动）
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraAutoMaxPitch = -10.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraArmInterpSpeed = 6.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraPivotInterpSpeed = 5.f;
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraRotInterpSpeed = 8.f;
+	// 死亡后短暂宽限期（秒），防止死前最后一帧甩鼠惯性立刻打断自动转向击杀者
+	UPROPERTY(EditAnywhere, Category = "Dead|Camera")
+	float DeathCameraManualControlDelay = 0.25f;
+
+	bool bDeathCameraManualControl = false;
+	double DeathStartTime = -100.0;
+	float DeathCameraCurrentArmLength = 0.f;
+	FVector DeathCameraPivot = FVector::ZeroVector;
+	FRotator DeathCameraRot = FRotator::ZeroRotator;
+	FVector DeathCameraForward2D = FVector::ForwardVector;
 	// 布娃娃受击骨骼的速度变化（cm/s）
 	UPROPERTY(EditAnywhere, Category = "Dead")
 	float DeathImpulse = 2000.f;
@@ -227,9 +266,6 @@ protected:
 	double LastJumpPressedTime = -100.f;
 	// 跌落
 	virtual void Landed(const FHitResult& Hit) override;
-public:
-	// 当前所在水池（由 WaterPool 的水面 Overlap 维护，用于脚步/落地在水面高度生成水花）
-	TWeakObjectPtr<AWaterPool> CurrentWaterPool;
 protected:
 	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
 	

@@ -2,8 +2,11 @@
 
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraComponent.h"
+#include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/System/Chemistry/ChemistryComponent.h"
+#include "MutateArena/System/Chemistry/ChemistrySubsystem.h"
 #include "MutateArena/Utils/LibraryCombat.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
@@ -243,6 +246,26 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 	// UE_LOG(LogTemp, Warning, TEXT("Hit Actor: %s"), *OtherActor->GetName());
 	
 	if (!OtherActor || OtherActor == this || OtherActor == GetInstigator()) return;
+
+	// 化学体积穿透（如子弹穿烟打洞，各端本地触发零 RPC，不干扰角色命中流程）
+	if (OtherComp && OtherComp->GetCollisionObjectType() == ECC::Chemistry)
+	{
+		if (UChemistryComponent* TargetChem = OtherActor->FindComponentByClass<UChemistryComponent>())
+		{
+			if (UChemistrySubsystem* ChemSys = GetWorld()->GetSubsystem<UChemistrySubsystem>())
+			{
+				FVector ShotDir = ProjectileMovement->Velocity.GetSafeNormal();
+				if (ShotDir.IsNearlyZero()) ShotDir = GetActorForwardVector();
+				const FVector ImpactLoc = (bFromSweep && !SweepResult.bStartPenetrating && !SweepResult.ImpactPoint.IsNearlyZero())
+					? FVector(SweepResult.ImpactPoint)
+					: GetActorLocation();
+
+				ChemSys->TriggerDirectStimulus(TAG_CHEM_ELEMENT_KINETIC, this, TargetChem, ImpactLoc, ShotDir, 15.f, CurrentPenetrationPower);
+			}
+		}
+		return;
+	}
+
 	ABaseCharacter* DamagedActor = Cast<ABaseCharacter>(OtherActor);
 
 	if (DamagedActor && !DamagedActors.Contains(DamagedActor))

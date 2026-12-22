@@ -1,5 +1,6 @@
 #include "BaseCharacter.h"
 
+#include "SpectatorCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -7,7 +8,6 @@
 #include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
-#include "CommonInputSubsystem.h"
 #include "MutateArena/Abilities/AttributeSetBase.h"
 #include "MutateArena/Abilities/Characters/GA_Death.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
@@ -37,6 +37,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
+#include "MutateArena/Maps/WaterPool.h"
 #include "MutateArena/System/DevSetting.h"
 #include "MutateArena/System/Storage/SaveGameLoadout.h"
 #include "MutateArena/System/GameplayTags.h"
@@ -44,6 +45,7 @@
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AIPerceptionStimuliSourceComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "PhysicsEngine/BodyInstance.h"
 
 #define LOCTEXT_NAMESPACE "ABaseCharacter"
 
@@ -56,6 +58,7 @@ ABaseCharacter::ABaseCharacter(const FObjectInitializer& ObjectInitializer)
 
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECollisionChannel::ECC_Camera, ECollisionResponse::ECR_Ignore);
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC::Projectile, ECR_Ignore);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC::Chemistry, ECR_Overlap);
 	GetCapsuleComponent()->InitCapsuleSize(34.0f, 90.f);
 	GetMesh()->SetRelativeLocation(FVector(0.f, 0.f, -90.f));
 	GetCharacterMovement()->SetCrouchedHalfHeight(60.f);
@@ -132,6 +135,8 @@ void ABaseCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(ThisClass, bIsDead);
 	DOREPLIFETIME(ThisClass, DeathHitDirection);
 	DOREPLIFETIME(ThisClass, DeathHitLocation);
+	DOREPLIFETIME(ThisClass, DeathKillerActor);
+	DOREPLIFETIME(ThisClass, DeathSourceLocation);
 }
 
 void ABaseCharacter::PostInitializeComponents()
@@ -159,15 +164,6 @@ void ABaseCharacter::BeginPlay()
 		Mesh3P->SetCollisionResponseToChannel(ECC::Projectile, ECollisionResponse::ECR_Overlap);
 	}
 
-	// 监听输入设备类型改变
-	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetWorld()->GetFirstLocalPlayerFromController()))
-	{
-		if (!CommonInputSubsystem->OnInputMethodChangedNative.IsBoundToObject(this))
-		{
-			CommonInputSubsystem->OnInputMethodChangedNative.AddUObject(this, &ThisClass::OnInputMethodChanged);
-		}
-	}
-
 	if (OverheadWidgetClass == nullptr) OverheadWidgetClass = Cast<UOverheadWidget>(OverheadWidget->GetUserWidgetObject());
 	if (OverheadWidgetClass)
 	{
@@ -176,7 +172,7 @@ void ABaseCharacter::BeginPlay()
 	
 	// 根据初始化时当前客户端的 ViewTarget 状态，设定初始显隐
 	APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(GetWorld()) : nullptr;
-	bIsCurrentViewTarget = LocalPC && (LocalPC->GetViewTarget() == this);
+	bIsCurrentViewTarget = LocalPC && (LocalPC->GetViewTarget() == this) && !IsLocalThirdPersonSpectating() && !bIsDead;
 	SetFirstPersonViewMode(bIsCurrentViewTarget);
 }
 
@@ -364,8 +360,9 @@ void ABaseCharacter::BecomeViewTarget(APlayerController* PC)
 
 	if (PC && PC->IsLocalController())
 	{
-		bIsCurrentViewTarget = true;
-		SetFirstPersonViewMode(true);
+		const bool bFirstPerson = !IsLocalThirdPersonSpectating() && !bIsDead;
+		bIsCurrentViewTarget = bFirstPerson;
+		SetFirstPersonViewMode(bFirstPerson);
 	}
 }
 
@@ -378,6 +375,167 @@ void ABaseCharacter::EndViewTarget(APlayerController* PC)
 		bIsCurrentViewTarget = false;
 		SetFirstPersonViewMode(false);
 	}
+}
+
+bool ABaseCharacter::IsLocalThirdPersonSpectating() const
+{
+	if (IsLocallyControlled()) return false;
+
+	APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+	if (!LocalPC || LocalPC->GetViewTarget() != this) return false;
+
+	if (const ASpectatorCharacter* Spectator = Cast<ASpectatorCharacter>(LocalPC->GetSpectatorPawn()))
+	{
+		return Spectator->GetPerspectiveType() == EPerspectiveType::ThirdPerson;
+	}
+	return false;
+}
+
+void ABaseCharacter::RefreshFirstPersonViewMode()
+{
+	APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+	const bool bShouldBeFirstPerson = LocalPC && (LocalPC->GetViewTarget() == this) && !IsLocalThirdPersonSpectating() && !bIsDead;
+	if (bIsCurrentViewTarget != bShouldBeFirstPerson)
+	{
+		bIsCurrentViewTarget = bShouldBeFirstPerson;
+		SetFirstPersonViewMode(bIsCurrentViewTarget);
+	}
+}
+
+void ABaseCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	if (!IsLocalThirdPersonSpectating())
+	{
+		if (!bIsDead)
+		{
+			Super::CalcCamera(DeltaTime, OutResult);
+			return;
+		}
+
+		// 先获取 Camera 自身的 ViewInfo，保留其上的后处理权重（死亡冻结血滴、低血量失色、震撼/闪光弹等）和 FOV
+		Camera->GetCameraView(DeltaTime, OutResult);
+
+		USkeletalMeshComponent* Mesh3P = GetMesh3P();
+		const FBodyInstance* RootBody = Mesh3P->GetBodyInstance(NAME_None);
+		const FVector BodyLocation = RootBody ? RootBody->GetUnrealWorldTransform().GetLocation() : Mesh3P->Bounds.Origin;
+		const FVector TargetPivot = BodyLocation + FVector(0.f, 0.f, DeathCameraPivotZOffset);
+		DeathCameraPivot = FMath::VInterpTo(DeathCameraPivot, TargetPivot, DeltaTime, DeathCameraPivotInterpSpeed);
+		DeathCameraCurrentArmLength = FMath::FInterpTo(DeathCameraCurrentArmLength, DeathCameraArmLength, DeltaTime, DeathCameraArmInterpSpeed);
+
+		APlayerController* LocalPC = IsLocallyControlled() ? Cast<APlayerController>(Controller) : nullptr;
+		if (LocalPC && bDeathCameraManualControl)
+		{
+			FRotator OrbitRot = LocalPC->GetControlRotation();
+			const float RawPitch = FRotator::NormalizeAxis(OrbitRot.Pitch);
+			const float ClampedPitch = FMath::Clamp(RawPitch, DeathCameraMinPitch, DeathCameraMaxPitch);
+			OrbitRot.Pitch = ClampedPitch;
+			OrbitRot.Roll = 0.f;
+			if (!FMath::IsNearlyEqual(RawPitch, ClampedPitch))
+			{
+				LocalPC->SetControlRotation(OrbitRot);
+			}
+			DeathCameraRot = OrbitRot;
+		}
+		else
+		{
+			if (IsValid(DeathKillerActor))
+			{
+				DeathSourceLocation = DeathKillerActor->GetActorLocation();
+			}
+
+			FRotator TargetRot;
+			if (!DeathSourceLocation.IsNearlyZero())
+			{
+				const FRotator LookRot = (DeathSourceLocation - DeathCameraPivot).Rotation();
+				TargetRot = FRotator(FMath::Clamp(FRotator::NormalizeAxis(LookRot.Pitch), DeathCameraMinPitch, DeathCameraAutoMaxPitch), LookRot.Yaw, 0.f);
+			}
+			else
+			{
+				TargetRot = FRotator(DeathCameraDefaultPitch, DeathCameraForward2D.Rotation().Yaw, 0.f);
+			}
+
+			DeathCameraRot = FMath::RInterpTo(DeathCameraRot, TargetRot, DeltaTime, DeathCameraRotInterpSpeed);
+			DeathCameraRot.Roll = 0.f;
+
+			if (LocalPC)
+			{
+				LocalPC->SetControlRotation(DeathCameraRot);
+			}
+		}
+
+		const FVector DesiredLoc = DeathCameraPivot - DeathCameraRot.Vector() * DeathCameraCurrentArmLength;
+		FVector FinalLoc = DesiredLoc;
+
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(DeathOrbitCamera), false, this);
+		TArray<AActor*> AttachedActors;
+		GetAttachedActors(AttachedActors);
+		QueryParams.AddIgnoredActors(AttachedActors);
+
+		FHitResult Hit;
+		if (GetWorld()->SweepSingleByChannel(Hit, DeathCameraPivot, DesiredLoc, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(DeathCameraProbeSize), QueryParams))
+		{
+			FinalLoc = Hit.Location;
+		}
+
+		OutResult.Location = FinalLoc;
+		OutResult.Rotation = DeathCameraRot;
+		return;
+	}
+
+	APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+	const ASpectatorCharacter* Spectator = LocalPC ? Cast<ASpectatorCharacter>(LocalPC->GetSpectatorPawn()) : nullptr;
+	if (!LocalPC || !Spectator)
+	{
+		Super::CalcCamera(DeltaTime, OutResult);
+		return;
+	}
+
+	// 轨道旋转由观战者鼠标/摇杆自由控制，钳制俯仰角并写回 ControlRotation 避免回拉死区
+	FRotator OrbitRot = LocalPC->GetControlRotation();
+	const float RawPitch = FRotator::NormalizeAxis(OrbitRot.Pitch);
+	const float ClampedPitch = FMath::Clamp(RawPitch, Spectator->ThirdPersonMinPitch, Spectator->ThirdPersonMaxPitch);
+	if (!FMath::IsNearlyEqual(RawPitch, ClampedPitch))
+	{
+		OrbitRot.Pitch = ClampedPitch;
+		OrbitRot.Roll = 0.f;
+		LocalPC->SetControlRotation(OrbitRot);
+	}
+	else
+	{
+		OrbitRot.Pitch = ClampedPitch;
+		OrbitRot.Roll = 0.f;
+	}
+
+	// 存活时围绕平滑眼高旋转；死亡进入布娃娃后围绕第三人称网格体中心旋转
+	FVector PivotLocation = Camera ? Camera->GetComponentLocation() : GetActorLocation();
+	if (bIsDead)
+	{
+		if (USkeletalMeshComponent* Mesh3P = GetMesh3P())
+		{
+			PivotLocation = Mesh3P->Bounds.Origin;
+		}
+	}
+	PivotLocation += Spectator->ThirdPersonPivotOffset;
+
+	const FVector DesiredLoc = PivotLocation - OrbitRot.Vector() * Spectator->ThirdPersonArmLength;
+	FVector FinalLoc = DesiredLoc;
+
+	// 球体防穿墙检测（同 SpringArmComponent::UpdateDesiredArmLocation）
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(ThirdPersonSpectatorCamera), false, this);
+	QueryParams.AddIgnoredActor(Spectator);
+	TArray<AActor*> AttachedActors;
+	GetAttachedActors(AttachedActors);
+	QueryParams.AddIgnoredActors(AttachedActors);
+
+	FHitResult Hit;
+	if (GetWorld()->SweepSingleByChannel(Hit, PivotLocation, DesiredLoc, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(Spectator->ThirdPersonProbeSize), QueryParams))
+	{
+		FinalLoc = Hit.Location;
+	}
+
+	OutResult.Location = FinalLoc;
+	OutResult.Rotation = OrbitRot;
+	OutResult.FOV = Camera ? Camera->FieldOfView : 90.f;
 }
 
 void ABaseCharacter::UpdateFirstPersonPitch(float DeltaTime)
@@ -414,10 +572,12 @@ void ABaseCharacter::SetFirstPersonViewMode(bool bFirstPerson)
 		Mesh1P->SetVisibility(bFirstPerson);
 	}
 
-	// 立即切换可见性 UOverheadWidget::TraceOverheadWidget 有延迟（死亡后保持隐藏）
+	// 立即切换可见性 UOverheadWidget::TraceOverheadWidget 有延迟（死亡或当前观战目标保持隐藏）
 	if (OverheadWidget)
 	{
-		OverheadWidget->SetVisibility(!bFirstPerson && !bIsDead);
+		APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+		const bool bIsViewTarget = LocalPC && (LocalPC->GetViewTarget() == this);
+		OverheadWidget->SetVisibility(!bFirstPerson && !bIsDead && !bIsViewTarget);
 	}
 
 	// 切换第三人称主骨骼网格体显隐
@@ -459,6 +619,17 @@ void ABaseCharacter::PossessedBy(AController* NewController)
 		{
 			BaseGameState->EnvironmentManager->ApplyAllActiveEnvironmentsToCharacter(this);
 		}
+
+		// 若角色在 Possess 前已生成并重叠在水池内（如池内突变/重生），主动补挂浸泡 GE
+		TArray<AActor*> OverlappingWaterPools;
+		GetCapsuleComponent()->GetOverlappingActors(OverlappingWaterPools, AWaterPool::StaticClass());
+		for (AActor* PoolActor : OverlappingWaterPools)
+		{
+			if (AWaterPool* WaterPool = Cast<AWaterPool>(PoolActor))
+			{
+				WaterPool->ApplyImmersionEffectsToCharacter(this);
+			}
+		}
 	}
 }
 
@@ -487,28 +658,6 @@ bool ABaseCharacter::CanJumpInternal_Implementation() const
 {
 	// 移除父函数中 !bIsCrouched 限制，允许蹲跳
 	return JumpIsAllowedInternal();
-}
-
-// 输入设备类型改变
-void ABaseCharacter::OnInputMethodChanged(ECommonInputType TempInputType)
-{
-	// UE_LOG(LogTemp, Warning, TEXT("OnInputMethodChanged: %d"), TempInputType);
-	if (BasePlayerState == nullptr) BasePlayerState = GetPlayerState<ABasePlayerState>();
-	if (BasePlayerState)
-	{
-		BasePlayerState->InputType = TempInputType;
-	}
-
-	ServerSetInputType(TempInputType);
-}
-
-void ABaseCharacter::ServerSetInputType_Implementation(ECommonInputType TempInputType)
-{
-	if (BasePlayerState == nullptr) BasePlayerState = GetPlayerState<ABasePlayerState>();
-	if (BasePlayerState)
-	{
-		BasePlayerState->InputType = TempInputType;
-	}
 }
 
 void ABaseCharacter::InitAbilityActorInfo()
@@ -731,7 +880,7 @@ void ABaseCharacter::OnRep_bIsDead()
 	}
 }
 
-void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection)
+void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection, AActor* KillerActor, const FVector& SourceLocation)
 {
 	if (bIsDead) return;
 
@@ -739,6 +888,8 @@ void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection
 	{
 		DeathHitLocation = HitLocation;
 		DeathHitDirection = HitDirection;
+		DeathKillerActor = KillerActor;
+		DeathSourceLocation = SourceLocation;
 
 		if (ASC && !ASC->HasMatchingGameplayTag(TAG_STATE_DEAD))
 		{
@@ -751,14 +902,24 @@ void ABaseCharacter::Die(const FVector& HitLocation, const FVector& HitDirection
 	OnDead();
 }
 
+bool ABaseCharacter::CanManuallyOrbitDeathCamera() const
+{
+	return bIsDead && (GetWorld()->GetTimeSeconds() - DeathStartTime) >= DeathCameraManualControlDelay;
+}
+
+void ABaseCharacter::NotifyDeathCameraManualControl()
+{
+	bDeathCameraManualControl = true;
+}
+
 void ABaseCharacter::NotifyCombatHurt(float TakenDamage, const FVector& SourceLocation, FGameplayTag DamageTag)
 {
 	ScreenEffectComp->NotifyHurt(TakenDamage, SourceLocation, DamageTag);
 }
 
-void ABaseCharacter::HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection)
+void ABaseCharacter::HandleCombatDeath(const FVector& HitLocation, const FVector& HitDirection, AActor* KillerActor, const FVector& SourceLocation)
 {
-	Die(HitLocation, HitDirection);
+	Die(HitLocation, HitDirection, KillerActor, SourceLocation);
 }
 
 float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
@@ -770,6 +931,20 @@ float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageE
 
 void ABaseCharacter::OnDead()
 {
+	bIsCurrentViewTarget = false;
+
+	bDeathCameraManualControl = false;
+	DeathStartTime = GetWorld()->GetTimeSeconds();
+	DeathCameraCurrentArmLength = 0.f;
+	DeathCameraPivot = Camera->GetComponentLocation();
+	DeathCameraRot = Camera->GetComponentRotation();
+	DeathCameraRot.Roll = 0.f;
+	DeathCameraForward2D = DeathCameraRot.Vector().GetSafeNormal2D();
+	if (DeathCameraForward2D.IsNearlyZero())
+	{
+		DeathCameraForward2D = GetActorForwardVector().GetSafeNormal2D();
+	}
+
 	// 角色死亡开启布娃娃后胶囊体会停留在死亡原点，隐藏头顶 UI 避免其悬空残留
 	if (OverheadWidget)
 	{

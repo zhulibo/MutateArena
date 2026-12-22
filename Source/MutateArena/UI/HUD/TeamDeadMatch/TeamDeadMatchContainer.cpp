@@ -12,6 +12,6 @@ void UTeamDeadMatchContainer::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	Scoreboard->SetVisibility(ESlateVisibility::Hidden);
+	Scoreboard->SetVisibility(ESlateVisibility::Collapsed);
 	RadialMenuContainer->SetVisibility(ESlateVisibility::Hidden);
 }

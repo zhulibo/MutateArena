@@ -5,6 +5,7 @@
 #include "Stun.generated.h"
 
 class UFragStun;
+class UChemistryComponent;
 
 UCLASS()
 class MUTATEARENA_API AStun : public AThrowable
@@ -16,9 +17,13 @@ public:
 
 	virtual void BeginPlay() override;
 	virtual void ThrowOut() override;
+	virtual void OnEnterWaterPool(AWaterPool* WaterPool) override;
 
 	UPROPERTY(Transient)
 	TObjectPtr<const UFragStun> FragStun = nullptr;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	TObjectPtr<UChemistryComponent> ChemistryComp;
 
 protected:
 	UPROPERTY()
@@ -29,5 +34,8 @@ protected:
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastExplodeEffects();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastWaterDudEffects();
 	
 };

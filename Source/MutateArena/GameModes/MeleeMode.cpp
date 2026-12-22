@@ -163,6 +163,8 @@ void AMeleeMode::OnPostLogin(AController* Controller)
 	{
 		HandleSpawn(Controller);
 	}
+
+	BroadcastPlayerJoinMsg(Controller);
 }
 
 void AMeleeMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
@@ -176,6 +178,7 @@ void AMeleeMode::OnCharacterKilled(AActor* DamagedActor, AController* DamagedCon
 			MeleeGameState->AddTeamScore(AttackerState->Team);
 		}
 
+		AttackerState->AddKill();
 		AttackerState->AddKillStreak();
 	}
 

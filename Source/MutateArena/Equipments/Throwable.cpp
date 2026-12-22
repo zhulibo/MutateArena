@@ -4,17 +4,22 @@
 #include "Components/SphereComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Data/EquipmentAsset.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Maps/WaterPool.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/System/GameplayTags.h"
 
 AThrowable::AThrowable()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
 	CollisionSphere->SetSphereRadius(10.f); // 离地面的距离
+	CollisionSphere->SetCollisionResponseToChannel(ECC::Chemistry, ECollisionResponse::ECR_Overlap);
 
 	ProjectileMovement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
 	ProjectileMovement->SetUpdatedComponent(CollisionSphere);
@@ -156,6 +161,32 @@ void AThrowable::OnRep_EquipmentState(EEquipmentState OldState)
 			ThrowOut();
 		}
 	}
+}
+
+AWaterPool* AThrowable::FindOverlappingWaterPool() const
+{
+	if (!GetWorld() || !CollisionSphere) return nullptr;
+
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(this);
+	FCollisionObjectQueryParams ObjectQueryParams(ECC::Chemistry);
+
+	const FCollisionShape Sphere = FCollisionShape::MakeSphere(CollisionSphere->GetScaledSphereRadius());
+	if (GetWorld()->OverlapMultiByObjectType(Overlaps, GetActorLocation(), FQuat::Identity, ObjectQueryParams, Sphere, QueryParams))
+	{
+		for (const FOverlapResult& Result : Overlaps)
+		{
+			if (AWaterPool* WaterPool = Cast<AWaterPool>(Result.GetActor()))
+			{
+				if (WaterPool->HasElementTag(TAG_CHEM_ELEMENT_WATER))
+				{
+					return WaterPool;
+				}
+			}
+		}
+	}
+	return nullptr;
 }
 
 void AThrowable::OnProjectileBounce(const FHitResult& ImpactResult, const FVector& ImpactVelocity)

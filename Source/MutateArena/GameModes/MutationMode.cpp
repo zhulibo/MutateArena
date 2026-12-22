@@ -356,6 +356,8 @@ void AMutationMode::OnPostLogin(AController* Controller)
 			SpawnMutantCharacter(Controller, ESpawnMutantReason::FirstJoinGame);
 		}
 	}
+
+	BroadcastPlayerJoinMsg(Controller);
 }
 
 // 开局随机选择人类突变
@@ -678,8 +680,8 @@ void AMutationMode::SpawnMutantCharacter(AController* Controller, ESpawnMutantRe
 
 		Controller->Possess(MutantCharacter);
 
-		// 如果是突变体重生，重置俯仰
-		if (SpawnMutantReason == ESpawnMutantReason::Respawn)
+		// 如果是突变体重生，或摔死后重生，重置俯仰
+		if (SpawnMutantReason == ESpawnMutantReason::Respawn || SpawnMutantReason == ESpawnMutantReason::Fall)
 		{
 			Controller->SetControlRotation(MutantCharacter->GetActorRotation());
 			Controller->ClientSetRotation(MutantCharacter->GetActorRotation());

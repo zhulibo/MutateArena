@@ -1,30 +1,33 @@
 #include "Scoreboard.h"
 #include "CommonHierarchicalScrollBox.h"
-#include "CommonLazyImage.h"
 #include "CommonTextBlock.h"
 #include "ScoreBoardLineButton.h"
 #include "TimerManager.h"
+#include "Components/SizeBox.h"
 #include "Engine/GameInstance.h"
-#include "Kismet/GameplayStatics.h"
 #include "MutateArena/MutateArena.h"
-#include "MutateArena/Characters/Data/DNAAsset2.h"
 #include "MutateArena/GameStates/BaseGameState.h"
-#include "MutateArena/PlayerControllers/BaseController.h"
+#include "MutateArena/GameStates/MeleeGameState.h"
+#include "MutateArena/GameStates/TeamDeadMatchGameState.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
+#include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/EOSSubsystem.h"
+#include "MutateArena/System/FrameBudgetSubsystem.h"
 #include "MutateArena/System/UISubsystem.h"
-#include "MutateArena/System/Storage/SaveGameLoadout.h"
-#include "MutateArena/System/Storage/StorageSubsystem.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 
 void UScoreboard::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	SetVisibility(ESlateVisibility::Collapsed);
+
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 	{
 		UISubsystem->ShowScoreboard.AddUObject(this, &ThisClass::ShowScoreboard);
+		UISubsystem->ShowPauseMenu.AddUObject(this, &ThisClass::HideScoreboard);
+		UISubsystem->ShowTextChat.AddUObject(this, &ThisClass::HideScoreboard);
 	}
 }
 
@@ -33,19 +36,32 @@ void UScoreboard::NativeDestruct()
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 	{
 		UISubsystem->ShowScoreboard.RemoveAll(this);
+		UISubsystem->ShowPauseMenu.RemoveAll(this);
+		UISubsystem->ShowTextChat.RemoveAll(this);
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(TimerHandle);
 	}
 
 	Super::NativeDestruct();
+}
+
+void UScoreboard::HideScoreboard()
+{
+	ShowScoreboard(false);
 }
 
 void UScoreboard::ShowScoreboard(bool bIsShow)
 {
 	if (bIsShow)
 	{
-		// ETriggerEvent::Triggered时调用ShowScoreboard，会频繁触发
-		if (GetVisibility() == ESlateVisibility::Visible) return;
-
-		GetWorld()->GetTimerManager().SetTimer(TimerHandle, this, &ThisClass::RefreshScoreBoard, 0.5f, true, 0.f);
+		const ESlateVisibility CurrentVisibility = GetVisibility();
+		if (CurrentVisibility == ESlateVisibility::SelfHitTestInvisible || CurrentVisibility == ESlateVisibility::Visible)
+		{
+			return;
+		}
 
 		if (EOSSubsystem == nullptr) EOSSubsystem = GetGameInstance()->GetSubsystem<UEOSSubsystem>();
 		if (EOSSubsystem)
@@ -53,155 +69,242 @@ void UScoreboard::ShowScoreboard(bool bIsShow)
 			Server->SetText(FText::FromString(ULibraryCommon::ObfuscateServerName(EOSSubsystem->GetLobbyServerName(), this)));
 		}
 
-		SetVisibility(ESlateVisibility::Visible);
+		SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+
+		// 先同步刷新一次，消除打开首帧闪现旧数据或占位文字
+		RefreshScoreBoard();
+
+		GetWorld()->GetTimerManager().SetTimer(TimerHandle, this, &ThisClass::RefreshScoreBoard, 0.1f, true);
 	}
 	else
 	{
-		SetVisibility(ESlateVisibility::Hidden);
+		SetVisibility(ESlateVisibility::Collapsed);
 
-		GetWorld()->GetTimerManager().ClearTimer(TimerHandle);
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(TimerHandle);
+		}
 	}
 }
 
-// TODO 不同模式计分板
-void UScoreboard::RefreshScoreBoard()
+EScoreboardMode UScoreboard::ResolveScoreboardMode() const
 {
-	if (GetVisibility() != ESlateVisibility::Visible) return;
-	
-	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
 	if (BaseGameState)
 	{
-		TArray<ABasePlayerState*> PlayerStates;
-		BaseGameState->GetPlayerStates({}, PlayerStates);
-		// 删除空对象
-		PlayerStates.RemoveAll([](const ABasePlayerState* BasePlayerState) {
-			if (BasePlayerState == nullptr)
-			{
-				UE_LOG(LogTemp, Warning, TEXT("Found a null pointer in PlayerStates, removing it."));
-			}
-			return BasePlayerState == nullptr;
-		});
-
-		// 按照伤害排序
-		Algo::Sort(PlayerStates, [](const ABasePlayerState* A, const ABasePlayerState* B) {
-			return A->Damage > B->Damage;
-		});
-		
-		ABasePlayerState* LocalBasePlayerState = nullptr;
-		if (ABaseController* LocalBaseController = Cast<ABaseController>(GetWorld()->GetFirstPlayerController()))
+		if (BaseGameState->ActorHasTag(ActorTags::GameStateTDM))
 		{
-			LocalBasePlayerState = Cast<ABasePlayerState>(LocalBaseController->PlayerState);
+			return EScoreboardMode::TeamDeathMatch;
 		}
-		
-		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-		
-		int32 CurrentPlayerCount = PlayerStates.Num();
-		int32 ExistingWidgetCount = ScoreBoardContainer->GetChildrenCount();
-
-		// 1. 复用或创建 Widget 以匹配当前玩家数量
-		for (int32 i = 0; i < CurrentPlayerCount; ++i)
+		if (BaseGameState->ActorHasTag(ActorTags::GameStateMelee))
 		{
-			UScoreBoardLineButton* ScoreBoardLineButton = nullptr;
+			return EScoreboardMode::Melee;
+		}
+	}
+	return EScoreboardMode::Mutation;
+}
 
-			if (i < ExistingWidgetCount)
+void UScoreboard::SetColumnWidgetVisibility(UWidget* Widget, bool bVisible)
+{
+	if (!Widget) return;
+
+	const ESlateVisibility TargetVisibility = bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed;
+	if (USizeBox* ParentSizeBox = Cast<USizeBox>(Widget->GetParent()))
+	{
+		ParentSizeBox->SetVisibility(TargetVisibility);
+	}
+	else
+	{
+		Widget->SetVisibility(TargetVisibility);
+	}
+}
+
+void UScoreboard::ConfigureHeaderColumns(EScoreboardMode Mode)
+{
+	if (bHeaderConfigured && CachedHeaderMode == Mode) return;
+
+	bHeaderConfigured = true;
+	CachedHeaderMode = Mode;
+
+	const bool bIsMutation = (Mode == EScoreboardMode::Mutation);
+	SetColumnWidgetVisibility(Survive, bIsMutation);
+	SetColumnWidgetVisibility(Infect, bIsMutation);
+	SetColumnWidgetVisibility(Kill, !bIsMutation);
+	SetColumnWidgetVisibility(Death, !bIsMutation);
+	SetColumnWidgetVisibility(Team1Score, !bIsMutation);
+	SetColumnWidgetVisibility(Team2Score, !bIsMutation);
+	if (bIsMutation)
+	{
+		Team2ScoreBoardContainer->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UScoreboard::PopulateContainer(UCommonHierarchicalScrollBox* Container, const TArray<ABasePlayerState*>& Players, const ABasePlayerState* LocalPlayerState, EScoreboardMode Mode)
+{
+	if (!Container) return;
+
+	const int32 CurrentPlayerCount = Players.Num();
+	const int32 ExistingWidgetCount = Container->GetChildrenCount();
+
+	// 1. 复用或创建 Widget 以匹配当前玩家数量
+	for (int32 i = 0; i < CurrentPlayerCount; ++i)
+	{
+		UScoreBoardLineButton* LineWidget = nullptr;
+
+		if (i < ExistingWidgetCount)
+		{
+			LineWidget = Cast<UScoreBoardLineButton>(Container->GetChildAt(i));
+			if (LineWidget)
 			{
-				// 获取已存在的 Widget 并确保其可见
-				ScoreBoardLineButton = Cast<UScoreBoardLineButton>(ScoreBoardContainer->GetChildAt(i));
-				if (ScoreBoardLineButton)
-				{
-					ScoreBoardLineButton->SetVisibility(ESlateVisibility::Visible);
-				}
+				LineWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 			}
-			else
+		}
+		else
+		{
+			LineWidget = CreateWidget<UScoreBoardLineButton>(this, ScoreBoardLineButtonClass);
+			if (LineWidget)
 			{
-				// 现存 Widget 不足，创建新的 Widget 并添加到容器
-				ScoreBoardLineButton = CreateWidget<UScoreBoardLineButton>(this, ScoreBoardLineButtonClass);
-				if (ScoreBoardLineButton)
-				{
-					ScoreBoardContainer->AddChild(ScoreBoardLineButton);
-				}
-			}
-
-			// 2. 更新 Widget 数据
-			if (ScoreBoardLineButton)
-			{
-				FLinearColor TargetColor = Colors::White;
-				if (LocalBasePlayerState)
-				{
-					TargetColor = PlayerStates[i]->Team == LocalBasePlayerState->Team ? Colors::Blue : Colors::Red;
-				}
-				
-				// 玩家名
-				FString PlayerName = PlayerStates[i]->GetPlayerName();
-				ScoreBoardLineButton->Player->SetText(FText::FromString(ULibraryCommon::ObfuscateName(PlayerName, this)));
-				ScoreBoardLineButton->Player->SetColorAndOpacity(TargetColor);
-				
-				// DNA
-				if (AssetSubsystem)
-				{
-					if (UDNAAsset2* DNAAsset1 = AssetSubsystem->GetDNAAssetByType(PlayerStates[i]->DNA1))
-					{
-						ScoreBoardLineButton->DNA1->SetBrushFromLazyTexture(DNAAsset1->Icon);
-					}
-					if (UDNAAsset2* DNAAsset2 = AssetSubsystem->GetDNAAssetByType(PlayerStates[i]->DNA2))
-					{
-						ScoreBoardLineButton->DNA2->SetBrushFromLazyTexture(DNAAsset2->Icon);
-					}
-				}
-				
-				ScoreBoardLineButton->Damage->SetText(FText::FromString(FString::FromInt(PlayerStates[i]->Damage)));
-				ScoreBoardLineButton->Damage->SetColorAndOpacity(TargetColor);
-
-				if (BaseGameState->ActorHasTag(ActorTags::GameStateMelee) || BaseGameState->ActorHasTag(ActorTags::GameStateTDM))
-				{
-					ScoreBoardLineButton->Death->SetText(FText::FromString(FString::FromInt(PlayerStates[i]->Death)));
-				}
-				if (BaseGameState->ActorHasTag(ActorTags::GameStateMutation))
-				{
-					ScoreBoardLineButton->Survive->SetText(FText::FromString(FString::FromInt(PlayerStates[i]->Survive)));
-					ScoreBoardLineButton->Infect->SetText(FText::FromString(FString::FromInt(PlayerStates[i]->Infect)));
-				}
-				ScoreBoardLineButton->Death->SetColorAndOpacity(TargetColor);
-				ScoreBoardLineButton->Survive->SetColorAndOpacity(TargetColor);
-				ScoreBoardLineButton->Infect->SetColorAndOpacity(TargetColor);
-
-				// TODO 换成图标
-				ScoreBoardLineButton->Platform->SetText(FText::FromString(UGameplayStatics::GetPlatformName()));
-				ScoreBoardLineButton->Platform->SetColorAndOpacity(TargetColor);
-
-				FString InputType = FString();
-				switch (PlayerStates[i]->InputType)
-				{
-				case ECommonInputType::MouseAndKeyboard:
-					InputType = "KBM";
-					break;
-				case ECommonInputType::Gamepad:
-					InputType = "Controller";
-					break;
-				case ECommonInputType::Touch:
-					InputType = "Touch";
-					break;
-				}
-				ScoreBoardLineButton->Input->SetText(FText::FromString(InputType));
-				ScoreBoardLineButton->Input->SetColorAndOpacity(TargetColor);
-		
-				ScoreBoardLineButton->Ping->SetText(FText::FromString(FString::FromInt(PlayerStates[i]->GetPingInMilliseconds())));
-				ScoreBoardLineButton->Ping->SetColorAndOpacity(TargetColor);
+				LineWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+				Container->AddChild(LineWidget);
 			}
 		}
 
-		// 3. 隐藏多余的 Widget（例如当有玩家退出游戏时）
-		for (int32 i = CurrentPlayerCount; i < ScoreBoardContainer->GetChildrenCount(); ++i)
+		if (LineWidget)
 		{
-			if (UWidget* ExtraWidget = ScoreBoardContainer->GetChildAt(i))
-			{
-				ExtraWidget->SetVisibility(ESlateVisibility::Collapsed);
-			}
+			LineWidget->UpdatePlayerData(Players[i], LocalPlayerState, Mode, AssetSubsystem);
 		}
 	}
 
-	// 帧率
-	float DeltaTime = FApp::GetDeltaTime();
-	int32 FPSValue = DeltaTime > 0.f ? FMath::RoundToInt(1.f / DeltaTime) : 0;
-	FPS->SetText(FText::FromString(FString::Printf(TEXT("%d"), FPSValue)));
+	// 2. 折叠多余的 Widget
+	for (int32 i = CurrentPlayerCount; i < Container->GetChildrenCount(); ++i)
+	{
+		if (UWidget* ExtraWidget = Container->GetChildAt(i))
+		{
+			ExtraWidget->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+void UScoreboard::RefreshScoreBoard()
+{
+	const ESlateVisibility CurrentVisibility = GetVisibility();
+	if (CurrentVisibility != ESlateVisibility::SelfHitTestInvisible && CurrentVisibility != ESlateVisibility::Visible)
+	{
+		return;
+	}
+
+	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
+	if (BaseGameState)
+	{
+		const EScoreboardMode Mode = ResolveScoreboardMode();
+		ConfigureHeaderColumns(Mode);
+
+		if (AssetSubsystem == nullptr) AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+
+		ABasePlayerState* LocalBasePlayerState = GetOwningPlayerState<ABasePlayerState>();
+
+		// 使用 PlayerArray 以覆盖热身期、观战及未分队玩家
+		TArray<ABasePlayerState*> PlayerStates;
+		PlayerStates.Reserve(BaseGameState->PlayerArray.Num());
+		for (APlayerState* PS : BaseGameState->PlayerArray)
+		{
+			if (ABasePlayerState* BasePS = Cast<ABasePlayerState>(PS))
+			{
+				PlayerStates.Add(BasePS);
+			}
+		}
+
+		if (Mode == EScoreboardMode::Mutation)
+		{
+			Algo::Sort(PlayerStates, [](const ABasePlayerState* A, const ABasePlayerState* B)
+			{
+				if (A->Damage != B->Damage) return A->Damage > B->Damage;
+				if (A->Infect != B->Infect) return A->Infect > B->Infect;
+				if (A->Survive != B->Survive) return A->Survive > B->Survive;
+				return A->GetPlayerId() < B->GetPlayerId();
+			});
+
+			PopulateContainer(Team1ScoreBoardContainer, PlayerStates, LocalBasePlayerState, Mode);
+			TArray<ABasePlayerState*> EmptyList;
+			PopulateContainer(Team2ScoreBoardContainer, EmptyList, LocalBasePlayerState, Mode);
+			Team2ScoreBoardContainer->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		else
+		{
+			const ETeam PrimaryTeam = (LocalBasePlayerState && LocalBasePlayerState->Team != ETeam::NoTeam)
+				? LocalBasePlayerState->Team
+				: ETeam::Team1;
+			const ETeam SecondaryTeam = (PrimaryTeam == ETeam::Team1) ? ETeam::Team2 : ETeam::Team1;
+
+			// 左侧队伍总比分与右侧 Team1/Team2 容器阵营一一对应
+			float Score1 = 0.f;
+			float Score2 = 0.f;
+			if (ATeamDeadMatchGameState* TDMGS = Cast<ATeamDeadMatchGameState>(BaseGameState))
+			{
+				Score1 = TDMGS->GetTeamScore(PrimaryTeam);
+				Score2 = TDMGS->GetTeamScore(SecondaryTeam);
+			}
+			else if (AMeleeGameState* MeleeGS = Cast<AMeleeGameState>(BaseGameState))
+			{
+				Score1 = MeleeGS->GetTeamScore(PrimaryTeam);
+				Score2 = MeleeGS->GetTeamScore(SecondaryTeam);
+			}
+			const int32 Score1Int = FMath::RoundToInt(Score1);
+			const int32 Score2Int = FMath::RoundToInt(Score2);
+			if (CachedTeam1Score != Score1Int)
+			{
+				CachedTeam1Score = Score1Int;
+				Team1Score->SetText(FText::AsNumber(Score1Int));
+			}
+			if (CachedTeam2Score != Score2Int)
+			{
+				CachedTeam2Score = Score2Int;
+				Team2Score->SetText(FText::AsNumber(Score2Int));
+			}
+			if (!bTeamScoreColorsSet)
+			{
+				bTeamScoreColorsSet = true;
+				Team1Score->SetColorAndOpacity(Colors::Blue);
+				Team2Score->SetColorAndOpacity(Colors::Red);
+			}
+
+			auto TeamMatchSort = [](const ABasePlayerState* A, const ABasePlayerState* B)
+			{
+				if (A->Kill != B->Kill) return A->Kill > B->Kill;
+				if (A->Damage != B->Damage) return A->Damage > B->Damage;
+				if (A->Death != B->Death) return A->Death < B->Death;
+				return A->GetPlayerId() < B->GetPlayerId();
+			};
+
+			TArray<ABasePlayerState*> PrimaryPlayers;
+			TArray<ABasePlayerState*> SecondaryPlayers;
+			for (ABasePlayerState* PS : PlayerStates)
+			{
+				if (PS->Team == PrimaryTeam || PS->Team == ETeam::NoTeam)
+				{
+					PrimaryPlayers.Add(PS);
+				}
+				else
+				{
+					SecondaryPlayers.Add(PS);
+				}
+			}
+			Algo::Sort(PrimaryPlayers, TeamMatchSort);
+			Algo::Sort(SecondaryPlayers, TeamMatchSort);
+
+			PopulateContainer(Team1ScoreBoardContainer, PrimaryPlayers, LocalBasePlayerState, Mode);
+			PopulateContainer(Team2ScoreBoardContainer, SecondaryPlayers, LocalBasePlayerState, Mode);
+			Team2ScoreBoardContainer->SetVisibility(SecondaryPlayers.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+		}
+	}
+
+	// 平滑帧率（复用全局 FrameBudgetSubsystem）
+	if (const UFrameBudgetSubsystem* FrameBudget = GetWorld()->GetSubsystem<UFrameBudgetSubsystem>())
+	{
+		const int32 FPSValue = FrameBudget->GetSmoothedFPS();
+		if (CachedFPS != FPSValue)
+		{
+			CachedFPS = FPSValue;
+			FPS->SetText(FText::FromString(FString::Printf(TEXT("%d"), FPSValue)));
+		}
+	}
 }

@@ -28,12 +28,6 @@ namespace MinimapConstants
 	inline constexpr float CaptureInterval = 0.05f;
 	// 帧耗时过长时最多顺延帧数
 	inline constexpr int32 MaxDeferFrames = 3;
-	// 低于 10ms（>100 FPS）不顺延，避免高刷下微小抖动误触发
-	inline constexpr double MinDeferFrameTime = 0.01;
-	// 上一帧耗时超过滑动均值的尖峰倍率
-	inline constexpr double FrameSpikeRatio = 1.3;
-	// 本帧已耗时超过滑动均值的预算比例
-	inline constexpr double FrameElapsedRatio = 0.6;
 }
 
 // 小地图俯视捕获（仅本地主控角色定时捕获）
@@ -62,7 +56,6 @@ protected:
 	FTimerHandle MinimapUpdateTimer;
 	FTimerHandle MinimapDeferTimer;
 	int32 DeferredFrames = 0;
-	double AvgFrameTime = 0.0;
 
 	void ScheduleNextCapture();
 	void UpdateMinimapCapture();

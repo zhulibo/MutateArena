@@ -1,0 +1,217 @@
+#pragma once
+
+float VoxelSmokeHash31(float3 p)
+{
+	p = frac(p * float3(0.1031f, 0.1030f, 0.0973f));
+	p += dot(p, p.yxz + 33.33f);
+	return frac((p.x + p.y) * p.z);
+}
+
+float VoxelSmokeNoise3D(float3 p)
+{
+	float3 i = floor(p);
+	float3 f = frac(p);
+	float3 u = f * f * (3.0f - 2.0f * f);
+
+	float n000 = VoxelSmokeHash31(i + float3(0.0f, 0.0f, 0.0f));
+	float n100 = VoxelSmokeHash31(i + float3(1.0f, 0.0f, 0.0f));
+	float n010 = VoxelSmokeHash31(i + float3(0.0f, 1.0f, 0.0f));
+	float n110 = VoxelSmokeHash31(i + float3(1.0f, 1.0f, 0.0f));
+	float n001 = VoxelSmokeHash31(i + float3(0.0f, 0.0f, 1.0f));
+	float n101 = VoxelSmokeHash31(i + float3(1.0f, 0.0f, 1.0f));
+	float n011 = VoxelSmokeHash31(i + float3(0.0f, 1.0f, 1.0f));
+	float n111 = VoxelSmokeHash31(i + float3(1.0f, 1.0f, 1.0f));
+
+	float nx00 = lerp(n000, n100, u.x);
+	float nx10 = lerp(n010, n110, u.x);
+	float nx01 = lerp(n001, n101, u.x);
+	float nx11 = lerp(n011, n111, u.x);
+
+	float nxy0 = lerp(nx00, nx10, u.y);
+	float nxy1 = lerp(nx01, nx11, u.y);
+
+	return lerp(nxy0, nxy1, u.z);
+}
+
+float VoxelSmokeFBM(float3 p)
+{
+	float v = 0.0f;
+	float amp = 0.65f;
+	v += VoxelSmokeNoise3D(p) * amp;
+	p = p * 2.07f + float3(17.3f, 9.2f, 5.7f);
+	amp *= 0.5f;
+	v += VoxelSmokeNoise3D(p) * amp;
+	return v;
+}
+
+float VoxelSmokeIGN(float2 pixelPos)
+{
+	return frac(52.9829189f * frac(dot(pixelPos, float2(0.06711056f, 0.00583715f))));
+}
+
+float SampleVoxelAtlasSlice(Texture2D DensityAtlas, SamplerState DensityAtlasSampler, float2 UV, float SliceIndex, float2 AtlasTiles, float2 SliceDim)
+{
+	float TileX = fmod(SliceIndex, AtlasTiles.x);
+	float TileY = floor(SliceIndex / AtlasTiles.x);
+	// 半像素内缩，避免相邻 Z 切片发生双线性串色
+	float2 HalfTexel = 0.5f / SliceDim;
+	float2 ClampedUV = clamp(UV, HalfTexel, 1.0f - HalfTexel);
+	float2 AtlasUV = (float2(TileX, TileY) + ClampedUV) / AtlasTiles;
+	return DensityAtlas.SampleLevel(DensityAtlasSampler, AtlasUV, 0.0f).r;
+}
+
+float SampleVoxelAtlas3D(Texture2D DensityAtlas, SamplerState DensityAtlasSampler, float3 UVW, float3 GridDim, float2 AtlasTiles)
+{
+	if (any(UVW < 0.0f) || any(UVW > 1.0f))
+	{
+		return 0.0f;
+	}
+
+	float ZScaled = clamp(UVW.z * GridDim.z - 0.5f, 0.0f, GridDim.z - 1.0001f);
+	float Slice0 = floor(ZScaled);
+	float Slice1 = min(Slice0 + 1.0f, GridDim.z - 1.0f);
+	float FracZ = ZScaled - Slice0;
+
+	float D0 = SampleVoxelAtlasSlice(DensityAtlas, DensityAtlasSampler, UVW.xy, Slice0, AtlasTiles, GridDim.xy);
+	float D1 = SampleVoxelAtlasSlice(DensityAtlas, DensityAtlasSampler, UVW.xy, Slice1, AtlasTiles, GridDim.xy);
+	return lerp(D0, D1, FracZ);
+}
+
+float SampleVoxelDensityWithNoise(Texture2D DensityAtlas, SamplerState DensityAtlasSampler, float3 WorldPos, float3 GridMin, float3 InvGridSize, float3 GridDim, float2 AtlasTiles, float Time, float NoiseScale)
+{
+	float3 UVW = (WorldPos - GridMin) * InvGridSize;
+	float BaseDensity = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, UVW, GridDim, AtlasTiles);
+	if (BaseDensity <= 0.005f)
+	{
+		return 0.0f;
+	}
+
+	// 缓慢上飘的 2-Octave 3D FBM 噪声用于侵蚀体素边缘与弹孔/手雷洞边缘，消除方块感
+	float3 NoisePos = WorldPos * NoiseScale + float3(0.18f, -0.11f, -0.35f) * Time;
+	float NoiseVal = VoxelSmokeFBM(NoisePos);
+
+	// 内部高密度区域保留实心遮挡，边缘与被炸薄的区域呈现蓬松云团侵蚀
+	float EdgeFactor = saturate(1.0f - BaseDensity);
+	float Eroded = BaseDensity - (1.0f - NoiseVal) * lerp(0.18f, 0.65f, EdgeFactor);
+	return saturate(Eroded * 1.45f);
+}
+
+/**
+ * 供材质 Custom 节点调用的 CS2 风格体素烟雾 Raymarching 入口
+ * 材质设置：Blend Mode = Translucent, Shading Model = Unlit, Two Sided = true, Disable Depth Test = true
+ * 输出：非预乘 float4 (RGB -> EmissiveColor, A -> Opacity)
+ */
+float4 RenderVoxelSmoke(
+	Texture2D DensityAtlas,
+	SamplerState DensityAtlasSampler,
+	float3 WorldPos,
+	float3 CameraPos,
+	float3 CameraForward,
+	float SceneDepth,
+	float3 GridMin,
+	float3 GridSize,
+	float3 GridDim,
+	float2 AtlasTiles,
+	float3 LightDir,
+	float3 SmokeColor,
+	float Time,
+	float NoiseScale,
+	float DensityMul,
+	float2 ScreenPixelPos,
+	float TwoSidedSign
+)
+{
+	// 仅渲染包围盒背面，保证摄像机走进烟雾内部时仍能正常步进无近裁剪面穿帮
+	if (TwoSidedSign > 0.0f)
+	{
+		return float4(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+
+	float3 RayDir = normalize(WorldPos - CameraPos);
+	float3 SafeDir = float3(
+		abs(RayDir.x) < 1e-6f ? (RayDir.x >= 0.0f ? 1e-6f : -1e-6f) : RayDir.x,
+		abs(RayDir.y) < 1e-6f ? (RayDir.y >= 0.0f ? 1e-6f : -1e-6f) : RayDir.y,
+		abs(RayDir.z) < 1e-6f ? (RayDir.z >= 0.0f ? 1e-6f : -1e-6f) : RayDir.z
+	);
+	float3 InvDir = 1.0f / SafeDir;
+	float3 GridMax = GridMin + GridSize;
+
+	float3 t0 = (GridMin - CameraPos) * InvDir;
+	float3 t1 = (GridMax - CameraPos) * InvDir;
+	float3 tMinV = min(t0, t1);
+	float3 tMaxV = max(t0, t1);
+
+	float tNear = max(max(tMinV.x, tMinV.y), tMinV.z);
+	float tFar = min(min(tMaxV.x, tMaxV.y), tMaxV.z);
+
+	float SceneRayDist = SceneDepth / max(dot(RayDir, normalize(CameraForward)), 0.001f);
+	float tStart = max(0.0f, tNear);
+	float tEnd = min(tFar, SceneRayDist);
+
+	if (tEnd <= tStart)
+	{
+		return float4(0.0f, 0.0f, 0.0f, 0.0f);
+	}
+
+	float3 InvGridSize = 1.0f / max(GridSize, float3(1.0f, 1.0f, 1.0f));
+	float3 SunDir = normalize(LightDir);
+
+	// 预计算 Henyey-Greenstein 前向散射项
+	float CosTheta = dot(RayDir, SunDir);
+	float G = 0.42f;
+	float G2 = G * G;
+	float PhaseHG = (1.0f - G2) / (4.0f * 3.14159265f * pow(max(1.0f + G2 - 2.0f * G * CosTheta, 0.001f), 1.5f));
+	float ForwardScatter = lerp(0.85f, 1.45f, saturate(PhaseHG * 2.5f));
+
+	const int NumSteps = 32;
+	float RayLen = tEnd - tStart;
+	float StepLen = RayLen / float(NumSteps);
+	float Jitter = VoxelSmokeIGN(ScreenPixelPos);
+
+	float Transmittance = 1.0f;
+	float3 AccumColor = float3(0.0f, 0.0f, 0.0f);
+
+	[loop]
+	for (int i = 0; i < NumSteps; ++i)
+	{
+		float t = tStart + (float(i) + Jitter) * StepLen;
+		float3 P = CameraPos + RayDir * t;
+
+		float D = SampleVoxelDensityWithNoise(DensityAtlas, DensityAtlasSampler, P, GridMin, InvGridSize, GridDim, AtlasTiles, Time, NoiseScale);
+		if (D <= 0.004f)
+		{
+			continue;
+		}
+
+		// 与实心墙体/地面的软接触淡出
+		float DepthFade = saturate((SceneRayDist - t) / 28.0f);
+		D *= DepthFade;
+
+		// 沿光源方向 2-Tap 自阴影透射
+		float3 ShadowUVW1 = (P + SunDir * 45.0f - GridMin) * InvGridSize;
+		float3 ShadowUVW2 = (P + SunDir * 115.0f - GridMin) * InvGridSize;
+		float S1 = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, ShadowUVW1, GridDim, AtlasTiles);
+		float S2 = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, ShadowUVW2, GridDim, AtlasTiles);
+		float LightTrans = exp(-(S1 * 0.7f + S2 * 1.15f) * 2.4f);
+
+		// 顶部天光暖亮、底部环境暗灰
+		float HeightGrad = saturate((P.z - GridMin.z) * InvGridSize.z);
+		float3 AmbientColor = SmokeColor * lerp(0.42f, 0.82f, HeightGrad);
+		float3 DirectColor = SmokeColor * (1.25f * LightTrans * ForwardScatter);
+		float3 StepColor = AmbientColor + DirectColor;
+
+		float StepAlpha = 1.0f - exp(-D * StepLen * DensityMul);
+		AccumColor += Transmittance * StepColor * StepAlpha;
+		Transmittance *= (1.0f - StepAlpha);
+
+		if (Transmittance < 0.015f)
+		{
+			Transmittance = 0.0f;
+			break;
+		}
+	}
+
+	float Alpha = saturate(1.0f - Transmittance);
+	float3 OutColor = Alpha > 1e-4f ? (AccumColor / Alpha) : float3(0.0f, 0.0f, 0.0f);
+	return float4(OutColor, Alpha);
+}

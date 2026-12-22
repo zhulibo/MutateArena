@@ -7,6 +7,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/Mutants/MutantSmoker.h"
+#include "MutateArena/Equipments/Sub/SmokeBlocker.h"
 #include "Components/SphereComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "MutateArena/System/GameplayTags.h"
@@ -57,21 +58,13 @@ bool AGC_MutantSmokerSkill::WhileActive_Implementation(AActor* MyTarget, const F
              }
           }
 
-          SpawnedSmokeActor = GetWorld()->SpawnActor<AActor>(AActor::StaticClass(), MutantSmoker->GetActorLocation(), MutantSmoker->GetActorRotation());
+          FActorSpawnParameters SpawnParams;
+          SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+          SpawnedSmokeActor = GetWorld()->SpawnActor<ASmokeBlocker>(ASmokeBlocker::StaticClass(), MutantSmoker->GetActorLocation(), MutantSmoker->GetActorRotation(), SpawnParams);
           if (SpawnedSmokeActor)
           {
              float RemainingTime = TotalDuration - TimeElapsed;
              SpawnedSmokeActor->SetLifeSpan(RemainingTime > 0.f ? RemainingTime : 0.1f);
-
-             if (USphereComponent* SphereComponent = NewObject<USphereComponent>(SpawnedSmokeActor, TEXT("SphereComponent")))
-             {
-                SphereComponent->RegisterComponent();
-                SpawnedSmokeActor->SetRootComponent(SphereComponent);
-                SphereComponent->SetSphereRadius(400.f);
-                SphereComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-                SphereComponent->SetCollisionResponseToChannel(ECollisionChannel::ECC_Visibility, ECollisionResponse::ECR_Block);
-             }
-             SpawnedSmokeActor->Tags.Add(ActorTags::SmokeActor);
           }
        }
 		

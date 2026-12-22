@@ -43,9 +43,8 @@ void UCommonHUD::NativeOnInitialized()
 		UISubsystem->OnBeImmune.AddUObject(this, &ThisClass::OnCombatIconChange, ECombatIconType::BeImmune);
 	}
 	
-	// 默认隐藏聊天输入框
-	TextChat->MsgEditableTextBox->SetVisibility(ESlateVisibility::Hidden);
-	TextChat->MsgContainer->SetScrollBarVisibility(ESlateVisibility::Hidden);
+	// 默认隐藏聊天输入框与空消息列表
+	TextChat->InitInGameChat();
 }
 
 void UCommonHUD::NativeDestruct()

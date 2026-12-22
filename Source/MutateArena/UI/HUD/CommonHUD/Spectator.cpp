@@ -43,6 +43,10 @@ void USpectator::OnViewTargetChange(AActor* ViewTarget)
 			CurPlayer->SetText(FText::FromString(ULibraryCommon::ObfuscateName(BasePlayerState->GetPlayerName(), this)));
 		}
 	}
+	else
+	{
+		CurPlayer->SetText(FText::GetEmpty());
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

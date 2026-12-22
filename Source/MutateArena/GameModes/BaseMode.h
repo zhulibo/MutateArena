@@ -31,6 +31,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnPostLogin(AController* NewPlayer) override;
+	void BroadcastPlayerJoinMsg(AController* NewPlayer);
 	virtual void HandleMatchHasEnded() override;
 
 	virtual void HandleLeavingMap() override;

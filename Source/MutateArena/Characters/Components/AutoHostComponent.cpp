@@ -59,6 +59,23 @@ void UAutoHostComponent::BeginPlay()
 	}
 }
 
+void UAutoHostComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (bIsAutoHosting)
+	{
+		bIsAutoHosting = false;
+		if (BaseChar)
+		{
+			if (ABasePlayerState* PS = BaseChar->GetPlayerState<ABasePlayerState>())
+			{
+				PS->ServerSetAutoHosting(false);
+			}
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void UAutoHostComponent::StartAFKCheck()
 {
 	// 只有本地激活感知
@@ -117,6 +134,13 @@ void UAutoHostComponent::CheckIdleStatus()
 void UAutoHostComponent::StartAutoHost()
 {
 	bIsAutoHosting = true;
+	if (BaseChar)
+	{
+		if (ABasePlayerState* PS = BaseChar->GetPlayerState<ABasePlayerState>())
+		{
+			PS->ServerSetAutoHosting(true);
+		}
+	}
 	
 	if (StateTreeComp)
 	{
@@ -129,6 +153,13 @@ void UAutoHostComponent::StartAutoHost()
 void UAutoHostComponent::StopAutoHost()
 {
 	bIsAutoHosting = false;
+	if (BaseChar)
+	{
+		if (ABasePlayerState* PS = BaseChar->GetPlayerState<ABasePlayerState>())
+		{
+			PS->ServerSetAutoHosting(false);
+		}
+	}
 	
 	if (StateTreeComp)
 	{

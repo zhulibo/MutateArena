@@ -39,6 +39,21 @@ public:
 
 	UPROPERTY(Replicated)
 	ECommonInputType InputType;
+	UFUNCTION(Server, Reliable)
+	void ServerSetInputType(ECommonInputType InInputType);
+
+	UPROPERTY(Replicated)
+	FString PlatformName;
+	UFUNCTION(Server, Reliable)
+	void ServerSetPlatformName(const FString& InPlatformName);
+
+	UPROPERTY(Replicated)
+	bool bIsHost = false;
+
+	UPROPERTY(Replicated)
+	bool bIsAutoHosting = false;
+	UFUNCTION(Server, Reliable)
+	void ServerSetAutoHosting(bool bInAutoHosting);
 	
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void BeginPlay() override;
@@ -74,6 +89,10 @@ protected:
 	void ShowDamageUI(float TempDamage);
 	
 public:
+	UPROPERTY(Replicated)
+	int32 Kill = 0;
+	void AddKill();
+
 	UPROPERTY(ReplicatedUsing = OnRep_Death)
 	int32 Death = 0;
 	void AddDeath();

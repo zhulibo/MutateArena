@@ -255,7 +255,7 @@ void UServer::OnFindLobbiesComplete(bool bWasSuccessful, const TArray<TSharedRef
 				{
 					ServerName = Lobbies[i]->Attributes.Find(LobbyAttrs::ServerName)->GetString();
 					ModeName = Lobbies[i]->Attributes.Find(LobbyAttrs::ModeName)->GetString();
-					MapName = Lobbies[i]->Attributes.Find(LobbyAttrs::MatchRound)->GetString();
+					MapName = Lobbies[i]->Attributes.Find(LobbyAttrs::MapName)->GetString();
 				}
 
 				ServerName = ULibraryCommon::ObfuscateServerName(ServerName, this);

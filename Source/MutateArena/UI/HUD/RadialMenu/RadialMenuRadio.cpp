@@ -3,6 +3,7 @@
 #include "Engine/GameInstance.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/Assets/Data/CommonAsset.h"
+#include "MutateArena/Utils/LibraryCommon.h"
 
 void URadialMenuRadio::NativeOnInitialized()
 {
@@ -23,7 +24,7 @@ void URadialMenuRadio::NativeOnInitialized()
             
 			if (RadioTexts.IsValidIndex(i))
 			{
-				ItemData.ItemText = FText::FromString(RadioTexts[i]);
+				ItemData.ItemText = ULibraryCommon::GetLocalizedCommonText(this, RadioTexts[i]);
 			}
 			else
 			{

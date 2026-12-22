@@ -30,6 +30,7 @@ protected:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastPlayRadioSound(int32 RadioIndex);
 	void LocalPlayRadioSound(int32 RadioIndex);
+	double LastRadioSendTime = -100.0;
 
 	// 喷漆（每个角色同时只保留一个）
 	UPROPERTY()

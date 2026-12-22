@@ -44,10 +44,14 @@ void ABasePlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(ThisClass, InputType);
+	DOREPLIFETIME(ThisClass, PlatformName);
+	DOREPLIFETIME(ThisClass, bIsHost);
+	DOREPLIFETIME(ThisClass, bIsAutoHosting);
 	DOREPLIFETIME(ThisClass, HumanName);
 	DOREPLIFETIME(ThisClass, MutantName);
 	DOREPLIFETIME(ThisClass, Team);
 	DOREPLIFETIME(ThisClass, Damage);
+	DOREPLIFETIME(ThisClass, Kill);
 	DOREPLIFETIME(ThisClass, Death);
 	DOREPLIFETIME(ThisClass, Survive);
 	DOREPLIFETIME(ThisClass, Infect);
@@ -61,6 +65,10 @@ void ABasePlayerState::BeginPlay()
 	Super::BeginPlay();
 
 	ABaseController* BaseController = Cast<ABaseController>(GetOwner());
+	if (HasAuthority() && BaseController && BaseController->IsLocalController())
+	{
+		bIsHost = true;
+	}
 	if (BaseController && BaseController->IsLocalController())
 	{
 		UStorageSubsystem* StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
@@ -159,6 +167,10 @@ void ABasePlayerState::OnRep_Team()
 	}
 
 	ABaseController* BaseController = Cast<ABaseController>(GetOwner());
+	if (HasAuthority() && BaseController && BaseController->IsLocalController())
+	{
+		bIsHost = true;
+	}
 	if (BaseController && BaseController->IsLocalController())
 	{
 		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
@@ -202,6 +214,10 @@ void ABasePlayerState::OnRep_Damage(float OldValue)
 void ABasePlayerState::ShowDamageUI(float TempDamage)
 {
 	ABaseController* BaseController = Cast<ABaseController>(GetOwner());
+	if (HasAuthority() && BaseController && BaseController->IsLocalController())
+	{
+		bIsHost = true;
+	}
 	if (BaseController && BaseController->IsLocalController())
 	{
 		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))
@@ -209,6 +225,26 @@ void ABasePlayerState::ShowDamageUI(float TempDamage)
 			UISubsystem->OnCauseDamage.Broadcast(TempDamage);
 		}
 	}
+}
+
+void ABasePlayerState::ServerSetInputType_Implementation(ECommonInputType InInputType)
+{
+	InputType = InInputType;
+}
+
+void ABasePlayerState::ServerSetPlatformName_Implementation(const FString& InPlatformName)
+{
+	PlatformName = InPlatformName;
+}
+
+void ABasePlayerState::ServerSetAutoHosting_Implementation(bool bInAutoHosting)
+{
+	bIsAutoHosting = bInAutoHosting;
+}
+
+void ABasePlayerState::AddKill()
+{
+	Kill++;
 }
 
 void ABasePlayerState::AddDeath()
@@ -277,6 +313,10 @@ void ABasePlayerState::ResetKillStreak()
 void ABasePlayerState::OnKillStreakChange()
 {
 	ABaseController* BaseController = Cast<ABaseController>(GetOwner());
+	if (HasAuthority() && BaseController && BaseController->IsLocalController())
+	{
+		bIsHost = true;
+	}
 	if (BaseController && BaseController->IsLocalController())
 	{
 		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(BaseController->GetLocalPlayer()))

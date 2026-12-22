@@ -5,10 +5,10 @@
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "Misc/App.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/GameStates/BaseGameState.h"
+#include "MutateArena/System/FrameBudgetSubsystem.h"
 
 #if WITH_EDITOR
 #include "Engine/GameViewportClient.h"
@@ -70,7 +70,6 @@ void UMinimapComponent::StartCapture()
 
 	BaseChar->MinimapCapture->bAlwaysPersistRenderingState = true; // 保留渲染状态（曝光/Lumen历史等）
 	DeferredFrames = 0;
-	AvgFrameTime = 0.0;
 	GetWorld()->GetTimerManager().ClearTimer(MinimapDeferTimer);
 	ScheduleNextCapture();
 }
@@ -81,7 +80,6 @@ void UMinimapComponent::StopCapture()
 	TimerManager.ClearTimer(MinimapUpdateTimer);
 	TimerManager.ClearTimer(MinimapDeferTimer);
 	DeferredFrames = 0;
-	AvgFrameTime = 0.0;
 }
 
 void UMinimapComponent::ScheduleNextCapture()
@@ -105,34 +103,28 @@ void UMinimapComponent::UpdateMinimapCapture()
 		if (!ViewportWindow.IsValid() || ViewportWindow != FSlateApplication::Get().GetActiveTopLevelWindow())
 		{
 			DeferredFrames = 0;
-			AvgFrameTime = 0.0;
 			ScheduleNextCapture();
 			return;
 		}
 	}
 #endif
 
-	const double LastFrameTime = FApp::GetDeltaTime();
-	const double CurrentFrameElapsed = FPlatformTime::Seconds() - FApp::GetCurrentTime();
-	if (AvgFrameTime <= 0.0)
+	// 当前帧繁忙或同帧重任务槽位已满时顺延到下一帧，最多顺延 MaxDeferFrames 帧
+	if (UFrameBudgetSubsystem* FrameBudget = World->GetSubsystem<UFrameBudgetSubsystem>())
 	{
-		AvgFrameTime = LastFrameTime;
-	}
-
-	// 上一帧刚出现尖峰或本帧主线程已耗时过长时顺延到下一帧，最多顺延 MaxDeferFrames 帧
-	const bool bLastFrameSpiked = LastFrameTime > MinimapConstants::MinDeferFrameTime
-		&& LastFrameTime > AvgFrameTime * MinimapConstants::FrameSpikeRatio;
-	const bool bCurrentFrameHeavy = CurrentFrameElapsed > MinimapConstants::MinDeferFrameTime
-		&& CurrentFrameElapsed > AvgFrameTime * MinimapConstants::FrameElapsedRatio;
-	if ((bLastFrameSpiked || bCurrentFrameHeavy) && DeferredFrames < MinimapConstants::MaxDeferFrames)
-	{
-		++DeferredFrames;
-		MinimapDeferTimer = World->GetTimerManager().SetTimerForNextTick(this, &ThisClass::UpdateMinimapCapture);
-		return;
+		if (!FrameBudget->TryAcquireHeavyTaskSlot())
+		{
+			if (DeferredFrames < MinimapConstants::MaxDeferFrames)
+			{
+				++DeferredFrames;
+				MinimapDeferTimer = World->GetTimerManager().SetTimerForNextTick(this, &ThisClass::UpdateMinimapCapture);
+				return;
+			}
+			FrameBudget->NotifyHeavyTaskExecuted();
+		}
 	}
 
 	DeferredFrames = 0;
-	AvgFrameTime = FMath::Lerp(AvgFrameTime, LastFrameTime, 0.15);
 
 	// 使用 MinimapCapture->HiddenActors 而不是组件的 bHiddenInSceneCapture，避免影响闪光弹的 SceneCapture
 	auto& HiddenActors = BaseChar->MinimapCapture->HiddenActors;

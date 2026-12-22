@@ -11,6 +11,7 @@
 #include "MutateArena/UI/Common/CommonComboBox2.h"
 #include "MutateArena/UI/Common/ComboBoxItem.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/Assets/Data/CommonAsset.h"
 #include "Internationalization/StringTable.h"
 
@@ -139,6 +140,12 @@ void UTabGame::OnObfuscateNameChanged(FName SelectedItem, ESelectInfo::Type Sele
 		StorageSubsystem->CacheSetting->bObfuscateName = SelectedItem == Settings::On;
 		StorageSubsystem->SaveSetting();
 	}
+
+	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+	{
+		UISubsystem->OnObfuscateSettingChanged.Broadcast();
+		UISubsystem->OnOverheadWidgetNeedUpdate.Broadcast();
+	}
 }
 
 void UTabGame::OnObfuscateTextChatChanged(FName SelectedItem, ESelectInfo::Type SelectionType)
@@ -148,6 +155,11 @@ void UTabGame::OnObfuscateTextChatChanged(FName SelectedItem, ESelectInfo::Type 
 	{
 		StorageSubsystem->CacheSetting->bObfuscateTextChat = SelectedItem == Settings::On;
 		StorageSubsystem->SaveSetting();
+	}
+
+	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+	{
+		UISubsystem->OnObfuscateSettingChanged.Broadcast();
 	}
 }
 
@@ -172,6 +184,12 @@ void UTabGame::SetDefault()
 			StorageSubsystem->CacheSetting->bObfuscateName = DefaultConfig->bObfuscateName;
 			StorageSubsystem->CacheSetting->bObfuscateTextChat = DefaultConfig->bObfuscateTextChat;
 			StorageSubsystem->SaveSetting();
+
+			if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+			{
+				UISubsystem->OnObfuscateSettingChanged.Broadcast();
+				UISubsystem->OnOverheadWidgetNeedUpdate.Broadcast();
+			}
 		}
 	}
 }

@@ -60,13 +60,18 @@ void ABaseMode::OnPostLogin(AController* NewPlayer)
 	Super::OnPostLogin(NewPlayer);
 
 	UE_LOG(LogTemp, Warning, TEXT("OnPostLogin ------------------------------------------"));
+}
+
+void ABaseMode::BroadcastPlayerJoinMsg(AController* NewPlayer)
+{
+	if (NewPlayer == nullptr) return;
 
 	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
 	if (BaseGameState == nullptr) return;
 
 	if (ABasePlayerState* BasePlayerState = Cast<ABasePlayerState>(NewPlayer->PlayerState))
 	{
-		BaseGameState->MulticastSendMsg(EMsgType::Join, BasePlayerState->Team, BasePlayerState->GetPlayerName());
+		BaseGameState->MulticastSendMsg(EMsgType::Join, BasePlayerState->Team, BasePlayerState->GetPlayerName(), FString(), EChatChannel::All);
 	}
 }
 
@@ -89,7 +94,7 @@ void ABaseMode::Logout(AController* Exiting)
 			if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
 			if (BaseGameState)
 			{
-				BaseGameState->MulticastSendMsg(EMsgType::Left, BasePlayerState->Team, BasePlayerState->GetPlayerName());
+				BaseGameState->MulticastSendMsg(EMsgType::Left, BasePlayerState->Team, BasePlayerState->GetPlayerName(), FString(), EChatChannel::All);
 			}
 		}
 	}
@@ -342,6 +347,10 @@ void ABaseMode::AddKillLog(ABasePlayerState* AttackerState, UObject* SourceObjec
 	{
 		CauserName = LOCTEXT("AcidRain", "Acid Rain");
 	}
+	else if (DamageTags.HasTag(TAG_DAMAGE_ACIDPOOL))
+	{
+		CauserName = LOCTEXT("AcidPool", "Acid Pool");
+	}
 	else if (DamageTags.HasTag(TAG_DAMAGE_FALL))
 	{
 		CauserName = LOCTEXT("Fall", "Fall");
@@ -354,8 +363,8 @@ void ABaseMode::AddKillLog(ABasePlayerState* AttackerState, UObject* SourceObjec
 
 		if (bIsMelee && BaseGameState->ActorHasTag(ActorTags::GameStateMutation))
 		{
-			FText AttackerName = AttackerState ? FText::FromString(ULibraryCommon::ObfuscateName(AttackerState->GetPlayerName(), this)) : FText::GetEmpty();
-			FText DamagedName = DamagedState ? FText::FromString(ULibraryCommon::ObfuscateName(DamagedState->GetPlayerName(), this)) : FText::GetEmpty();
+			FText AttackerName = AttackerState ? FText::FromString(AttackerState->GetPlayerName()) : FText::GetEmpty();
+			FText DamagedName = DamagedState ? FText::FromString(DamagedState->GetPlayerName()) : FText::GetEmpty();
 
 			BaseGameState->MulticastMeleeLog(AttackerName, CauserName, DamagedName);
 		}

@@ -1,0 +1,396 @@
+#pragma once
+
+// 高质量无周期伪随机哈希（避免大世界坐标下 sin 精度衰减）
+float WaterHash21(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031f);
+	p3 += dot(p3, p3.yzx + 33.33f);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+float2 WaterHash22(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * float3(0.1031f, 0.1030f, 0.0973f));
+	p3 += dot(p3, p3.yzx + 33.33f);
+	return frac((p3.xx + p3.yz) * p3.zy);
+}
+
+float2 WaterRot2D(float2 p, float2 cs)
+{
+	return float2(p.x * cs.x - p.y * cs.y, p.x * cs.y + p.y * cs.x);
+}
+
+// 旋转梯度回原坐标空间（R^T * g）
+float2 WaterRotGradInv(float2 g, float2 cs)
+{
+	return float2(g.x * cs.x + g.y * cs.y, -g.x * cs.y + g.y * cs.x);
+}
+
+// 二维 quintic 值噪声与解析导数：返回 float3(Value[0..1], dVal/dx, dVal/dy)
+float3 WaterValueNoiseGrad(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+
+	float2 u = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+	float2 du = 30.0f * f * f * (f * (f - 2.0f) + 1.0f);
+
+	float a = WaterHash21(i);
+	float b = WaterHash21(i + float2(1.0f, 0.0f));
+	float c = WaterHash21(i + float2(0.0f, 1.0f));
+	float d = WaterHash21(i + float2(1.0f, 1.0f));
+
+	float k0 = a;
+	float k1 = b - a;
+	float k2 = c - a;
+	float k3 = a - b - c + d;
+
+	float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+	float2 grad = du * float2(k1 + k3 * u.y, k2 + k3 * u.x);
+	return float3(val, grad.x, grad.y);
+}
+
+// 单层 Voronoi 边缘距离差（F2 - F1），用于生成锐利阳光焦散网纹
+float WaterVoronoiEdge(float2 P, float TimePhase)
+{
+	float2 CellBase = floor(P);
+	float2 LocalF = frac(P);
+
+	float F1 = 8.0f;
+	float F2 = 8.0f;
+
+	for (int y = -1; y <= 1; ++y)
+	{
+		for (int x = -1; x <= 1; ++x)
+		{
+			float2 Offset = float2(float(x), float(y));
+			float2 Rand = WaterHash22(CellBase + Offset);
+			float2 FeaturePt = Offset + 0.5f + 0.38f * sin(TimePhase + 6.2831853f * Rand);
+			float2 Diff = FeaturePt - LocalF;
+			float Dist = length(Diff);
+
+			if (Dist < F1)
+			{
+				F2 = F1;
+				F1 = Dist;
+			}
+			else if (Dist < F2)
+			{
+				F2 = Dist;
+			}
+		}
+	}
+
+	return F2 - F1;
+}
+
+// 多向解析水波：叠加 3 档非共线波（大尺度涌动 + 中尺度涟漪 + 微尺度毛细波）
+void EvalWaterWaves(
+	float2 PosMeters,
+	float Time,
+	float WaveScale,
+	float WaveSpeed,
+	float BoilAmount,
+	out float OutHeight,
+	out float2 OutGrad)
+{
+	float Scale = max(WaveScale, 0.01f);
+	float T = Time * WaveSpeed;
+	float Visc = saturate(BoilAmount);
+
+	float H = 0.0f;
+	float2 G = float2(0.0f, 0.0f);
+
+	// 1. 大尺度缓慢涌动（压低低频振幅，避免把高墙与天空倒影扯成生硬大色块）
+	float3 WarpN = WaterValueNoiseGrad(PosMeters * (0.28f * Scale) + float2(T * 0.07f, -T * 0.05f));
+	float WarpVal = (WarpN.x * 2.0f - 1.0f) * 0.45f;
+
+	float2 Dir1 = float2(0.913f, 0.408f);
+	float Freq1 = 1.15f * Scale;
+	float Amp1 = lerp(0.014f, 0.026f, Visc);
+	float Phase1 = dot(PosMeters, Dir1) * Freq1 + T * 1.15f + WarpVal;
+	float S1, C1;
+	sincos(Phase1, S1, C1);
+	H += S1 * Amp1;
+	G += Dir1 * (C1 * Freq1 * Amp1);
+
+	float2 Dir2 = float2(-0.573f, 0.819f);
+	float Freq2 = 1.68f * Scale;
+	float Amp2 = lerp(0.010f, 0.018f, Visc);
+	float Phase2 = dot(PosMeters, Dir2) * Freq2 - T * 1.38f + WarpVal * 0.7f;
+	float S2, C2;
+	sincos(Phase2, S2, C2);
+	H += S2 * Amp2;
+	G += Dir2 * (C2 * Freq2 * Amp2);
+
+	// 2. 中尺度交错泳池涟漪（3 层黄金角旋转解析梯度噪声）
+	float2 CS_M1 = float2(1.0f, 0.0f);
+	float2 CS_M2 = float2(-0.7374f, 0.6755f);  // 2.39996 rad
+	float2 CS_M3 = float2(0.0875f, -0.9962f);  // 4.79992 rad
+
+	float FreqM1 = 1.35f * Scale;
+	float AmpM1 = 0.026f;
+	float3 M1 = WaterValueNoiseGrad(WaterRot2D(PosMeters, CS_M1) * FreqM1 + float2(T * 0.36f, T * 0.21f));
+	H += (M1.x * 2.0f - 1.0f) * AmpM1;
+	G += WaterRotGradInv(M1.yz, CS_M1) * (2.0f * FreqM1 * AmpM1);
+
+	float FreqM2 = 2.35f * Scale;
+	float AmpM2 = 0.022f;
+	float3 M2 = WaterValueNoiseGrad(WaterRot2D(PosMeters, CS_M2) * FreqM2 + float2(-T * 0.44f, T * 0.29f));
+	H += (M2.x * 2.0f - 1.0f) * AmpM2;
+	G += WaterRotGradInv(M2.yz, CS_M2) * (2.0f * FreqM2 * AmpM2);
+
+	float FreqM3 = 3.70f * Scale;
+	float AmpM3 = 0.015f;
+	float3 M3 = WaterValueNoiseGrad(WaterRot2D(PosMeters, CS_M3) * FreqM3 + float2(T * 0.31f, -T * 0.52f));
+	H += (M3.x * 2.0f - 1.0f) * AmpM3;
+	G += WaterRotGradInv(M3.yz, CS_M3) * (2.0f * FreqM3 * AmpM3);
+
+	// 3. 微尺度毛细波闪光（提高细纹占比使反射更碎更自然；沸腾/粘稠液体压低）
+	float CapillaryScale = lerp(1.0f, 0.30f, Visc);
+	float2 CS_F1 = float2(0.8090f, 0.5878f);   // 36 deg
+	float2 CS_F2 = float2(-0.3090f, 0.9511f);  // 108 deg
+
+	float FreqF1 = 6.20f * Scale;
+	float AmpF1 = 0.0110f * CapillaryScale;
+	float3 F1 = WaterValueNoiseGrad(WaterRot2D(PosMeters, CS_F1) * FreqF1 + float2(T * 0.68f, T * 0.43f));
+	H += (F1.x * 2.0f - 1.0f) * AmpF1;
+	G += WaterRotGradInv(F1.yz, CS_F1) * (2.0f * FreqF1 * AmpF1);
+
+	float FreqF2 = 10.50f * Scale;
+	float AmpF2 = 0.0065f * CapillaryScale;
+	float3 F2 = WaterValueNoiseGrad(WaterRot2D(PosMeters, CS_F2) * FreqF2 + float2(-T * 0.75f, T * 0.61f));
+	H += (F2.x * 2.0f - 1.0f) * AmpF2;
+	G += WaterRotGradInv(F2.yz, CS_F2) * (2.0f * FreqF2 * AmpF2);
+
+	OutHeight = H;
+	OutGrad = G;
+}
+
+// 双层错角反向流动程序化阳光焦散
+float EvalWaterCaustics(float2 PosMeters, float Time, float WaveScale, float WaveSpeed, float2 WaveGrad)
+{
+	float Scale = max(WaveScale, 0.01f);
+	float T = Time * WaveSpeed;
+
+	// 利用波面法线梯度模拟光线折射扰动
+	float2 RefractedP = PosMeters + WaveGrad * 0.22f;
+
+	float2 CS_Caust = float2(0.7985f, 0.6020f); // ~37 deg
+	float2 P1 = RefractedP * (1.85f * Scale) + float2(T * 0.18f, -T * 0.11f);
+	float2 P2 = WaterRot2D(RefractedP, CS_Caust) * (2.35f * Scale) + float2(-T * 0.14f, T * 0.19f);
+
+	float E1 = WaterVoronoiEdge(P1, T * 1.15f);
+	float E2 = WaterVoronoiEdge(P2, T * 1.35f + 2.1f);
+
+	float Web1 = pow(saturate(1.0f - E1 * 2.1f), 3.2f);
+	float Web2 = pow(saturate(1.0f - E2 * 2.1f), 3.2f);
+	float Combined = max(Web1, Web2 * 0.9f) + (Web1 * Web2) * 0.65f;
+	float SoftGlow = pow(saturate(1.0f - 0.55f * (E1 + E2)), 2.2f) * 0.28f;
+
+	return saturate(Combined + SoftGlow);
+}
+
+// 有机岸边/障碍物泡沫：结合波高脉动与细碎蕾丝状噪声打破死白直线边
+float EvalShoreFoam(float2 PosMeters, float Time, float WaveSpeed, float DistanceToSurface, float FoamWidth, float WaveHeight)
+{
+	float SafeWidth = max(FoamWidth, 0.01f);
+	float NormDist = saturate(max(DistanceToSurface, 0.0f) / SafeWidth);
+	if (NormDist >= 1.0f)
+	{
+		return 0.0f;
+	}
+
+	float T = Time * WaveSpeed;
+	float N1 = WaterValueNoiseGrad(PosMeters * 3.8f + float2(T * 0.16f, -T * 0.12f)).x;
+	float N2 = WaterValueNoiseGrad(WaterRot2D(PosMeters, float2(0.8090f, 0.5878f)) * 9.5f + float2(-T * 0.22f, T * 0.19f)).x;
+	float LaceNoise = N1 * 0.62f + N2 * 0.38f;
+
+	float ShoreProx = 1.0f - NormDist;
+	// 紧贴壁面的细腻水线弯月面
+	float Meniscus = smoothstep(0.28f, 0.0f, NormDist) * lerp(0.50f, 1.0f, LaceNoise);
+	// 外缘随波浪呼吸起伏并呈蕾丝状消散
+	float WavePulse = WaveHeight * 0.55f;
+	float LaceMask = smoothstep(0.46f, 0.86f, ShoreProx + WavePulse + (LaceNoise - 0.5f) * 0.78f);
+
+	return saturate(max(Meniscus, LaceMask));
+}
+
+// 单层沸腾气泡：生长 -> 发光张力膜 -> 破裂扩散波纹环
+void EvalBoilBubbleLayer(
+	float2 PosMeters,
+	float Time,
+	float CellScale,
+	float SeedOffset,
+	out float2 OutGrad,
+	out float OutFoam,
+	out float OutGlow)
+{
+	OutGrad = float2(0.0f, 0.0f);
+	OutFoam = 0.0f;
+	OutGlow = 0.0f;
+
+	float2 G = PosMeters * CellScale + float2(SeedOffset * 13.7f, SeedOffset * 7.3f);
+	float2 CellId = floor(G);
+	float2 CellF = frac(G);
+
+	float H1 = WaterHash21(CellId + SeedOffset * 11.1f);
+	float H2 = WaterHash21(CellId + SeedOffset * 31.7f);
+
+	// 按周期编号重新随机位置与出现概率，彻底打破固定网格阵列感
+	float CycleSpeed = lerp(0.20f, 0.42f, H1);
+	float RawPhase = Time * CycleSpeed + H2;
+	float CycleId = floor(RawPhase);
+	float Life = frac(RawPhase);
+
+	float2 CycleSeed = CellId + float2(CycleId * 17.3f + SeedOffset * 53.3f, CycleId * 29.1f + SeedOffset * 79.9f);
+	float H3 = WaterHash21(CycleSeed + 3.7f);
+	float H4 = WaterHash21(CycleSeed + 19.3f);
+	float H5 = WaterHash21(CycleSeed + 41.9f);
+
+	// 约 9% 晶格周期随机冒出小泡，整体大幅稀疏自然
+	if (H4 < 0.91f)
+	{
+		return;
+	}
+
+	float2 Center = lerp(float2(0.28f, 0.28f), float2(0.72f, 0.72f), float2(H3, H5));
+	float2 Delta = CellF - Center;
+	float Dist = length(Delta);
+	float2 Dir = (Dist > 0.0001f) ? (Delta / Dist) : float2(0.0f, 0.0f);
+
+	// 适配更稀疏的网格尺度，保持约 4~9cm 的可读小泡
+	float MaxR = lerp(0.038f, 0.078f, H5 * H5);
+
+	if (Life < 0.68f)
+	{
+		// 生长阶段：鼓起泡膜 + 清晰的边缘张力白膜
+		float GrowT = Life / 0.68f;
+		float R = MaxR * smoothstep(0.0f, 0.85f, GrowT);
+		if (Dist < R && R > 0.001f)
+		{
+			float NormR = Dist / R;
+			float FadeIn = smoothstep(0.0f, 0.16f, GrowT);
+			float DomeSlope = NormR / sqrt(max(1.0f - NormR * NormR, 0.16f));
+			OutGrad = -Dir * clamp(DomeSlope * 0.55f * FadeIn, -0.9f, 0.9f);
+			float Rim = smoothstep(0.55f, 0.96f, NormR) * (1.0f - smoothstep(0.96f, 1.0f, NormR));
+			OutGlow = (Rim * 0.75f + 0.12f * GrowT) * FadeIn;
+			OutFoam = smoothstep(0.74f, 0.97f, NormR) * 0.72f * FadeIn;
+		}
+	}
+	else
+	{
+		// 破裂阶段：清晰的扩散小波纹环与泡沫残迹
+		float PopT = (Life - 0.68f) / 0.32f;
+		float RingR = lerp(MaxR, MaxR * 1.65f, PopT);
+		float RingWidth = lerp(0.032f, 0.015f, PopT);
+		float RingDist = Dist - RingR;
+		float RingFade = (1.0f - PopT) * (1.0f - PopT);
+		float RingMask = exp(-(RingDist * RingDist) / max(RingWidth * RingWidth, 0.0001f)) * RingFade;
+
+		OutGrad = -Dir * (RingDist / max(RingWidth, 0.001f)) * RingMask * 0.65f;
+		OutGlow = RingMask * 0.85f;
+		OutFoam = RingMask * 0.88f;
+	}
+}
+
+// 沸腾液体专属效果：双层稀疏随机气泡
+void EvalBoilEffects(
+	float2 PosMeters,
+	float Time,
+	float WaveSpeed,
+	out float2 OutBubbleGrad,
+	out float OutBubbleFoam,
+	out float OutBoilGlow)
+{
+	float T = Time * max(WaveSpeed, 0.05f);
+
+	float2 G1, G2;
+	float F1, F2;
+	float Glow1, Glow2;
+	EvalBoilBubbleLayer(PosMeters, T, 1.5f, 1.0f, G1, F1, Glow1);
+	EvalBoilBubbleLayer(WaterRot2D(PosMeters, float2(0.8660f, 0.5000f)), T * 1.18f + 3.7f, 2.6f, 2.0f, G2, F2, Glow2);
+
+	OutBubbleGrad = G1 + G2 * 0.85f;
+	OutBubbleFoam = saturate(F1 + F2);
+	OutBoilGlow = saturate(max(Glow1, Glow2) * 0.85f);
+}
+
+// 主入口：输出世界空间法线与 Single Layer Water 全部表层参数
+float3 EvaluateWaterPoolSurface(
+	float3 WorldPos,
+	float Time,
+	float DistanceToSurface,
+	float WaveScale,
+	float WaveSpeed,
+	float NormalStrength,
+	float WaterRoughness,
+	float FoamWidth,
+	float FoamIntensity,
+	float3 FoamColor,
+	float CausticsIntensity,
+	float3 CausticsTint,
+	float BoilAmount,
+	float3 EmissiveColor,
+	out float3 OutBaseColor,
+	out float OutRoughness,
+	out float OutOpacity,
+	out float3 OutEmissive,
+	out float3 OutColorScaleBehindWater)
+{
+	OutBaseColor = float3(0.0f, 0.0f, 0.0f);
+	OutRoughness = WaterRoughness;
+	OutOpacity = 0.0f;
+	OutEmissive = float3(0.0f, 0.0f, 0.0f);
+	OutColorScaleBehindWater = float3(1.0f, 1.0f, 1.0f);
+
+	float2 PosMeters = WorldPos.xy * 0.01f;
+	float BoilMask = saturate(BoilAmount);
+
+	// 1. 多向解析水波
+	float WaveHeight = 0.0f;
+	float2 WaveGrad = float2(0.0f, 0.0f);
+	EvalWaterWaves(PosMeters, Time, WaveScale, WaveSpeed, BoilMask, WaveHeight, WaveGrad);
+
+	// 2. 有机岸边泡沫
+	float RawShoreFoam = EvalShoreFoam(PosMeters, Time, WaveSpeed, DistanceToSurface, FoamWidth, WaveHeight);
+	float ShoreFoamMask = saturate(RawShoreFoam * FoamIntensity);
+
+	// 3. 沸腾气泡与发光脉络（普通清水 BoilAmount == 0 时完全跳过）
+	float2 BubbleGrad = float2(0.0f, 0.0f);
+	float BubbleFoam = 0.0f;
+	float BoilGlow = 0.0f;
+	if (BoilMask > 0.001f)
+	{
+		EvalBoilEffects(PosMeters, Time, WaveSpeed, BubbleGrad, BubbleFoam, BoilGlow);
+	}
+
+	// 4. 合并世界空间法线（彻底免受水池 Actor Yaw 旋转影响）
+	float2 TotalGrad = WaveGrad * NormalStrength + BubbleGrad * (BoilMask * 0.75f);
+	float3 WorldNormal = normalize(float3(-TotalGrad.x, -TotalGrad.y, 1.0f));
+
+	// 5. 泡沫与气泡覆膜混合（泡沫粗糙度更高，气泡保持低粗糙湿润高光）
+	float TotalFoam = saturate(max(ShoreFoamMask, BubbleFoam * BoilMask * 0.90f));
+	float3 FoamTintBase = lerp(FoamColor, EmissiveColor * 0.35f + FoamColor * 0.65f, BoilMask * 0.35f);
+	OutBaseColor = lerp(float3(0.0f, 0.0f, 0.0f), FoamTintBase, TotalFoam);
+	OutRoughness = lerp(WaterRoughness, 0.75f, ShoreFoamMask);
+	OutOpacity = lerp(0.0f, 0.65f, TotalFoam);
+
+	// 6. 液体自发光（脉络 + 破裂气泡亮环 + 岸边微光）
+	if (BoilMask > 0.001f)
+	{
+		float ShoreGlow = ShoreFoamMask * 0.45f;
+		OutEmissive = EmissiveColor * ((BoilGlow + ShoreGlow) * BoilMask);
+	}
+
+	// 7. 程序化水下焦散（受泡沫遮挡衰减，沸腾/粘稠高时自动抑制）
+	float CaustVis = CausticsIntensity * (1.0f - TotalFoam) * (1.0f - BoilMask * 0.9f);
+	if (CaustVis > 0.001f)
+	{
+		float Caustics = EvalWaterCaustics(PosMeters, Time, WaveScale, WaveSpeed, WaveGrad);
+		float3 CaustScale = lerp(float3(0.98f, 0.99f, 1.0f), float3(1.0f, 1.0f, 1.0f) + CausticsTint * 0.85f, Caustics);
+		OutColorScaleBehindWater = lerp(float3(1.0f, 1.0f, 1.0f), CaustScale, saturate(CaustVis));
+	}
+
+	return WorldNormal;
+}

@@ -124,6 +124,7 @@ namespace ECC
 	inline constexpr ECollisionChannel MeshTeam2 = ECC_GameTraceChannel2;
 	inline constexpr ECollisionChannel Projectile = ECC_GameTraceChannel3;
 	inline constexpr ECollisionChannel MeshHerb = ECC_GameTraceChannel4;
+	inline constexpr ECollisionChannel Chemistry = ECC_GameTraceChannel5;
 }
 
 // EOS大厅属性

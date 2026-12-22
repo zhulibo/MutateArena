@@ -72,6 +72,12 @@ void ULobby::NativeOnInitialized()
 	if (GEngine) {
 		GEngine->TravelFailureEvent.AddUObject(this, &ThisClass::OnTravelFailure);
 	}
+
+	if (UISubsystem == nullptr) UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
+	if (UISubsystem)
+	{
+		UISubsystem->OnObfuscateSettingChanged.AddUObject(this, &ThisClass::OnObfuscateSettingChanged);
+	}
 }
 
 UWidget* ULobby::NativeGetDesiredFocusTarget() const
@@ -102,7 +108,7 @@ void ULobby::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	TextChat->MsgContainer->ClearChildren();
+	TextChat->ResetChat();
 
 	SetUIAttr();
 	SetUIButtonState();
@@ -114,7 +120,24 @@ void ULobby::NativeConstruct()
 
 void ULobby::NativeDestruct()
 {
+	if (UISubsystem)
+	{
+		UISubsystem->OnObfuscateSettingChanged.RemoveAll(this);
+	}
+
 	Super::NativeDestruct();
+}
+
+void ULobby::OnObfuscateSettingChanged()
+{
+	if (EOSSubsystem)
+	{
+		const FString DisplayServerName = ULibraryCommon::ObfuscateServerName(EOSSubsystem->GetLobbyServerName(), this);
+		ServerNameEditableTextBox->SetText(FText::FromString(DisplayServerName));
+		LastServerName = FText::FromString(DisplayServerName);
+	}
+
+	UpdatePlayerList();
 }
 
 // 设置大厅属性
@@ -452,7 +475,7 @@ void ULobby::OnMapComboBoxChanged(FName SelectedItem, ESelectInfo::Type Selectio
 		}
 		if (SelectedItem != EOSSubsystem->GetLobbyMapName())
 		{
-			UpdatedAttributes.Add(LobbyAttrs::MatchRound, SelectedItem.ToString());
+			UpdatedAttributes.Add(LobbyAttrs::MapName, SelectedItem.ToString());
 		}
 		if (UpdatedAttributes.Num() > 0)
 		{
@@ -561,21 +584,21 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 	{
 		if (ChangedAttribute.Key == LobbyAttrs::ServerName)
 		{
-			FString ServerName = ChangedAttribute.Value.Value.GetString();
-			ServerName = ULibraryCommon::ObfuscateServerName(ServerName, this);
-			ServerNameEditableTextBox->SetText(FText::FromString(ServerName));
-			LastServerName = FText::FromString(ServerName);
+			const FString RawServerName = ChangedAttribute.Value.Value.GetString();
+			const FString DisplayServerName = ULibraryCommon::ObfuscateServerName(RawServerName, this);
+			ServerNameEditableTextBox->SetText(FText::FromString(DisplayServerName));
+			LastServerName = FText::FromString(DisplayServerName);
 
-			TextChat->ShowMsg(EMsgType::ServerNameChange, PlayerTeam, PlayerName, ServerName);
+			TextChat->ShowMsg(EMsgType::ServerNameChange, PlayerTeam, PlayerName, RawServerName);
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::ModeName)
 		{
 			FString ModeName = ChangedAttribute.Value.Value.GetString();
 			ModeComboBox->SetSelectedOption(FName(ModeName));
 
-			TextChat->ShowMsg(EMsgType::ModeNameChange, PlayerTeam, PlayerName, ModeName);
+			TextChat->ShowMsg(EMsgType::ModeNameChange, PlayerTeam, PlayerName, ULibraryCommon::GetLocalizedCommonText(this, ModeName).ToString());
 		}
-		else if (ChangedAttribute.Key == LobbyAttrs::MatchRound)
+		else if (ChangedAttribute.Key == LobbyAttrs::MapName)
 		{
 			// mode和map同时改变时，等待InitMapComboBox
 			FString MapName = ChangedAttribute.Value.Value.GetString();
@@ -583,7 +606,7 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 				MapComboBox->SetSelectedOption(FName(MapName));
 			});
 			
-			TextChat->ShowMsg(EMsgType::MapNameChange, PlayerTeam, PlayerName, MapName);
+			TextChat->ShowMsg(EMsgType::MapNameChange, PlayerTeam, PlayerName, ULibraryCommon::GetLocalizedCommonText(this, MapName).ToString());
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::MatchRound)
 		{
@@ -682,26 +705,30 @@ void ULobby::OnLobbyMemberAttrChanged(const FLobbyMemberAttributesChanged& Lobby
 {
 	if (auto ChangedAttribute = LobbyMemberAttributesChanged.ChangedAttributes.Find(LobbyAttrs::MemberMsg))
 	{
-		if (FString Msg = ChangedAttribute->Value.GetString(); !Msg.IsEmpty())
+		FString RawMsg = ChangedAttribute->Value.GetString();
+		FString SeqStr, Body;
+		FString DisplayMsg = RawMsg.Split(TEXT(":"), &SeqStr, &Body) ? Body : RawMsg;
+		if (!DisplayMsg.IsEmpty() && EOSSubsystem)
 		{
-			if (EOSSubsystem)
-			{
-				TextChat->ShowMsg(
-					EMsgType::Msg,
-					EOSSubsystem->GetMemberTeam(LobbyMemberAttributesChanged.Member),
-					EOSSubsystem->GetMemberName(LobbyMemberAttributesChanged.Member),
-					Msg
-				);
-			}
+			TextChat->ShowMsg(
+				EMsgType::Msg,
+				EOSSubsystem->GetMemberTeam(LobbyMemberAttributesChanged.Member),
+				EOSSubsystem->GetMemberName(LobbyMemberAttributesChanged.Member),
+				DisplayMsg
+			);
 		}
 	}
-	
-	auto ChangedAttribute = LobbyMemberAttributesChanged.ChangedAttributes.Find(LobbyAttrs::MemberTickNum);
-	if (ChangedAttribute && LobbyMemberAttributesChanged.ChangedAttributes.Num() == 1)
+
+	bool bNeedUpdatePlayerList = false;
+	for (const auto& Pair : LobbyMemberAttributesChanged.ChangedAttributes)
 	{
-		// TICK_NUM 不更新玩家列表
+		if (Pair.Key != LobbyAttrs::MemberMsg && Pair.Key != LobbyAttrs::MemberTickNum)
+		{
+			bNeedUpdatePlayerList = true;
+			break;
+		}
 	}
-	else
+	if (bNeedUpdatePlayerList)
 	{
 		UpdatePlayerList();
 	}

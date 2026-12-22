@@ -168,6 +168,7 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 		else if (DamageTags.HasTag(TAG_DAMAGE_EQUIPMENT_WEAPON)) PrimaryDamageTag = TAG_DAMAGE_EQUIPMENT_WEAPON;
 		else if (DamageTags.HasTag(TAG_DAMAGE_FALL)) PrimaryDamageTag = TAG_DAMAGE_FALL;
 		else if (DamageTags.HasTag(TAG_DAMAGE_ACIDRAIN)) PrimaryDamageTag = TAG_DAMAGE_ACIDRAIN;
+		else if (DamageTags.HasTag(TAG_DAMAGE_ACIDPOOL)) PrimaryDamageTag = TAG_DAMAGE_ACIDPOOL;
 		else if (DamageTags.HasTag(TAG_DAMAGE_BLEED)) PrimaryDamageTag = TAG_DAMAGE_BLEED;
 
 		// 屏幕血滴按未钳制的实际命中伤害计算，避免残血致死一枪血滴过小
@@ -193,7 +194,15 @@ void UAttributeSetBase::PostGameplayEffectExecute(const FGameplayEffectModCallba
 				HitDirection = MAContext->GetShotDirection();
 			}
 
-			CombatTarget->HandleCombatDeath(HitLocation, HitDirection);
+			AActor* KillerActor = nullptr;
+			FVector KillerLocation = FVector::ZeroVector;
+			if (AttackerState && AttackerState != DamagedState)
+			{
+				KillerActor = AttackerState->GetPawn();
+				KillerLocation = KillerActor ? KillerActor->GetActorLocation() : HurtSourceLoc;
+			}
+
+			CombatTarget->HandleCombatDeath(HitLocation, HitDirection, KillerActor, KillerLocation);
 
 			if (BaseMode)
 			{

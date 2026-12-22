@@ -12,6 +12,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
 #include "MutateArena/System/UISubsystem.h"
+#include "MutateArena/UI/TextChat/TextChat.h"
+#include "MutateArena/Utils/LibraryCommon.h"
 #include "Net/UnrealNetwork.h"
 
 #define LOCTEXT_NAMESPACE "ABaseGameState"
@@ -143,17 +145,19 @@ void ABaseGameState::MulticastMeleeLog_Implementation(const FText& AttackerName,
 	{
 		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(PC->GetLocalPlayer()))
 		{
-			FText LogMessage = FText::Format(LOCTEXT("MeleeLog", "{0} {1} {2}"), AttackerName, CauserName, DamagedName);
+			FText DisplayAttacker = FText::FromString(ULibraryCommon::ObfuscateName(AttackerName.ToString(), this));
+			FText DisplayDamaged = FText::FromString(ULibraryCommon::ObfuscateName(DamagedName.ToString(), this));
+			FText LogMessage = FText::Format(LOCTEXT("MeleeLog", "{0} {1} {2}"), DisplayAttacker, CauserName, DisplayDamaged);
 			UISubsystem->OnAnnouncementChange.Broadcast(LogMessage, 5.f);
 		}
 	}
 }
 
-void ABaseGameState::MulticastSendMsg_Implementation(const EMsgType MsgType, const ETeam Team, const FString& PlayerName, const FString& Msg)
+void ABaseGameState::MulticastSendMsg_Implementation(const EMsgType MsgType, const ETeam Team, const FString& PlayerName, const FString& Msg, const EChatChannel Channel)
 {
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetWorld()->GetFirstLocalPlayerFromController()))
 	{
-		UISubsystem->OnReceiveMsg.Broadcast(MsgType, Team, PlayerName, Msg);
+		UISubsystem->OnReceiveMsg.Broadcast(MsgType, Team, PlayerName, Msg, Channel);
 	}
 }
 

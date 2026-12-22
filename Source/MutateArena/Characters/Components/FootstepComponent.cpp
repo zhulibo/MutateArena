@@ -4,6 +4,7 @@
 #include "MetaSoundSource.h"
 #include "Components/DecalComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/Characters/Data/CharacterAsset.h"
 #include "MutateArena/Maps/WaterPool.h"
@@ -35,6 +36,27 @@ void UFootstepComponent::TraceGround(FHitResult& OutHit)
 	GetWorld()->LineTraceSingleByChannel(OutHit, Start, End, ECollisionChannel::ECC_Visibility, Params);
 }
 
+AWaterPool* UFootstepComponent::TraceWaterPool(const FVector& Start, const FVector& End) const
+{
+	if (!GetWorld() || !BaseChar) return nullptr;
+
+	FHitResult WaterHit;
+	FCollisionQueryParams Params;
+	Params.AddIgnoredActor(BaseChar);
+
+	if (GetWorld()->LineTraceSingleByObjectType(WaterHit, Start, End, FCollisionObjectQueryParams(ECC::Chemistry), Params))
+	{
+		if (AWaterPool* WaterPool = Cast<AWaterPool>(WaterHit.GetActor()))
+		{
+			if (WaterPool->HasElementTag(TAG_CHEM_ELEMENT_WATER))
+			{
+				return WaterPool;
+			}
+		}
+	}
+	return nullptr;
+}
+
 void UFootstepComponent::PlayFootSound()
 {
 	FHitResult HitResult;
@@ -45,31 +67,36 @@ void UFootstepComponent::PlayFootSound()
 		UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 		UMetaSoundSource* Sound = CharacterCommonAsset->FootSound_Concrete;
 		bool bIsWater = false;
-		switch (UGameplayStatics::GetSurfaceType(HitResult))
-		{
-		case EPhysicalSurface::SurfaceType1:
-			Sound = CharacterCommonAsset->FootSound_Concrete;
-			break;
-		case EPhysicalSurface::SurfaceType2:
-			Sound = CharacterCommonAsset->FootSound_Dirt;
-			break;
-		case EPhysicalSurface::SurfaceType3:
-			Sound = CharacterCommonAsset->FootSound_Metal;
-			break;
-		case EPhysicalSurface::SurfaceType4:
-			Sound = CharacterCommonAsset->FootSound_Wood;
-			break;
-		case EPhysicalSurface::SurfaceType5:
-			Sound = CharacterCommonAsset->FootSound_Water;
-			bIsWater = true;
-			break;
-		default:
-			Sound = CharacterCommonAsset->FootSound_Concrete;
-		}
 
-		if (bIsWater && BaseChar->CurrentWaterPool.IsValid())
+		if (AWaterPool* WaterPool = TraceWaterPool(BaseChar->GetActorLocation(), HitResult.Location))
 		{
-			BaseChar->CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 2.f);
+			Sound = WaterPool->FootSoundOverride ? WaterPool->FootSoundOverride.Get() : CharacterCommonAsset->FootSound_Water;
+			bIsWater = true;
+			WaterPool->SpawnWaterSplash(HitResult.Location, 2.f);
+		}
+		else
+		{
+			switch (UGameplayStatics::GetSurfaceType(HitResult))
+			{
+			case EPhysicalSurface::SurfaceType1:
+				Sound = CharacterCommonAsset->FootSound_Concrete;
+				break;
+			case EPhysicalSurface::SurfaceType2:
+				Sound = CharacterCommonAsset->FootSound_Dirt;
+				break;
+			case EPhysicalSurface::SurfaceType3:
+				Sound = CharacterCommonAsset->FootSound_Metal;
+				break;
+			case EPhysicalSurface::SurfaceType4:
+				Sound = CharacterCommonAsset->FootSound_Wood;
+				break;
+			case EPhysicalSurface::SurfaceType5:
+				Sound = CharacterCommonAsset->FootSound_Water;
+				bIsWater = true;
+				break;
+			default:
+				Sound = CharacterCommonAsset->FootSound_Concrete;
+			}
 		}
 
 		float VolumeMultiplier;
@@ -104,27 +131,32 @@ void UFootstepComponent::PlayFootLandSound()
 	{
 		UCharacterCommonAsset* CharacterCommonAsset = AssetSubsystem->CharacterCommonAsset;
 		UMetaSoundSource* Sound = CharacterCommonAsset->FootLandSound_Concrete;
-		switch (UGameplayStatics::GetSurfaceType(HitResult))
+
+		if (AWaterPool* WaterPool = TraceWaterPool(BaseChar->GetActorLocation(), HitResult.Location))
 		{
-		case EPhysicalSurface::SurfaceType1:
-			Sound = CharacterCommonAsset->FootLandSound_Concrete;
-			break;
-		case EPhysicalSurface::SurfaceType2:
-			Sound = CharacterCommonAsset->FootLandSound_Dirt;
-			break;
-		case EPhysicalSurface::SurfaceType3:
-			Sound = CharacterCommonAsset->FootLandSound_Metal;
-			break;
-		case EPhysicalSurface::SurfaceType4:
-			Sound = CharacterCommonAsset->FootLandSound_Wood;
-			break;
-		case EPhysicalSurface::SurfaceType5:
-			Sound = CharacterCommonAsset->FootLandSound_Water;
-			if (BaseChar->CurrentWaterPool.IsValid())
+			Sound = WaterPool->FootLandSoundOverride ? WaterPool->FootLandSoundOverride.Get() : CharacterCommonAsset->FootLandSound_Water;
+			WaterPool->SpawnWaterSplash(HitResult.Location, 3.f);
+		}
+		else
+		{
+			switch (UGameplayStatics::GetSurfaceType(HitResult))
 			{
-				BaseChar->CurrentWaterPool->SpawnWaterSplash(HitResult.Location, 3.f);
+			case EPhysicalSurface::SurfaceType1:
+				Sound = CharacterCommonAsset->FootLandSound_Concrete;
+				break;
+			case EPhysicalSurface::SurfaceType2:
+				Sound = CharacterCommonAsset->FootLandSound_Dirt;
+				break;
+			case EPhysicalSurface::SurfaceType3:
+				Sound = CharacterCommonAsset->FootLandSound_Metal;
+				break;
+			case EPhysicalSurface::SurfaceType4:
+				Sound = CharacterCommonAsset->FootLandSound_Wood;
+				break;
+			case EPhysicalSurface::SurfaceType5:
+				Sound = CharacterCommonAsset->FootLandSound_Water;
+				break;
 			}
-			break;
 		}
 
 		float VolumeMultiplier;

@@ -45,6 +45,7 @@ AHumanCharacter::AHumanCharacter(const FObjectInitializer& ObjectInitializer)
 
 	BloodColor = Colors::Red;
 	HurtDamageRange = FVector2D(40.f, 100.f);
+	MeleeHurtDamageRange = FVector2D(40.f, 400.f);
 
 	CombatComp = CreateDefaultSubobject<UCombatComponent>(TEXT("CombatComponent"));
 	LoadoutComp = CreateDefaultSubobject<ULoadoutComponent>(TEXT("LoadoutComponent"));

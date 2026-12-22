@@ -5,6 +5,7 @@
 #include "Throwable.generated.h"
 
 class UFragThrowable;
+class AWaterPool;
 
 UCLASS()
 class MUTATEARENA_API AThrowable : public AEquipment
@@ -25,6 +26,15 @@ public:
 	TObjectPtr<const UFragThrowable> FragThrowable = nullptr;
 
 	virtual void ThrowOut();
+
+	bool IsThrown() const { return EquipmentState == EEquipmentState::Thrown; }
+
+	// 通过 ECC::Chemistry 检测当前是否重叠在带 Chem.Element.Water 的水体中
+	AWaterPool* FindOverlappingWaterPool() const;
+	bool IsInWater() const { return FindOverlappingWaterPool() != nullptr; }
+
+	// 投掷物飞入水池时由 AWaterPool 回调
+	virtual void OnEnterWaterPool(AWaterPool* WaterPool) {}
 
 	virtual void OnRep_EquipmentState(EEquipmentState OldState) override;
 

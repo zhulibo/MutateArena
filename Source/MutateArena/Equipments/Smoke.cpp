@@ -7,8 +7,11 @@
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "Components/AudioComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "Sub/SmokeBlocker.h"
+#include "Sub/VoxelSmokeVolume.h"
 
 ASmoke::ASmoke()
 {
@@ -42,6 +45,17 @@ void ASmoke::ThrowOut()
 
 void ASmoke::ServerExplode()
 {
+	// 服务端生成可复制的体素烟雾（仅同步初始种子/时间/时长/颜色/材质，各端确定性扩散）
+	UClass* SmokeClass = FragSmoke->VoxelSmokeClass ? FragSmoke->VoxelSmokeClass.Get() : AVoxelSmokeVolume::StaticClass();
+	const FTransform SpawnTransform(FRotator::ZeroRotator, GetActorLocation());
+	if (AVoxelSmokeVolume* VoxelSmoke = GetWorld()->SpawnActorDeferred<AVoxelSmokeVolume>(SmokeClass, SpawnTransform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+	{
+		const AGameStateBase* GS = GetWorld()->GetGameState();
+		const float ServerTime = GS ? GS->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+		VoxelSmoke->InitSmokeParams(FragSmoke->Duration, ServerTime, FMath::Rand(), FragSmoke->SmokeColor, FragSmoke->VoxelSmokeMaterial);
+		UGameplayStatics::FinishSpawningActor(VoxelSmoke, SpawnTransform);
+	}
+
 	MulticastExplodeEffects();
 
 	SetLifeSpan(FragSmoke->Duration);
@@ -54,20 +68,14 @@ void ASmoke::MulticastExplodeEffects_Implementation()
 		ProjectileMovement->StopMovementImmediately();
 	}
 
-	// 播放特效和声音
-	if (FragThrowable->ExplodeEffect)
+	if (CollisionSphere)
 	{
-		SpawnedSmokeEffect = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
-			GetWorld(),
-			FragThrowable->ExplodeEffect,
-			GetActorLocation(),
-			GetActorRotation()
-		);
+		CollisionSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 
-		if (SpawnedSmokeEffect)
-		{
-			SpawnedSmokeEffect->SetVariableFloat(TEXT("Time"), FragSmoke->Duration);
-		}
+	if (EquipmentMesh)
+	{
+		EquipmentMesh->SetVisibility(false);
 	}
 
 	if (FragThrowable->ExplodeSound)
@@ -78,18 +86,36 @@ void ASmoke::MulticastExplodeEffects_Implementation()
 			GetActorLocation()
 		);
 	}
-	
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	SpawnedSmokeBlocker = GetWorld()->SpawnActor<ASmokeBlocker>(
-		ASmokeBlocker::StaticClass(), 
-		GetActorLocation(), 
-		GetActorRotation(), 
-		SpawnParams
-	);
+}
+
+void ASmoke::ServerDisperse()
+{
+	if (!HasAuthority() || bHasDispersed) return;
+
+	bHasDispersed = true;
+	MulticastDisperseEffects();
+	SetLifeSpan(0.5f);
+}
+
+void ASmoke::MulticastDisperseEffects_Implementation()
+{
+	if (SpawnedSmokeEffect)
+	{
+		SpawnedSmokeEffect->DestroyComponent();
+		SpawnedSmokeEffect = nullptr;
+	}
+
+	if (SpawnedSmokeSound)
+	{
+		SpawnedSmokeSound->Stop();
+		SpawnedSmokeSound->DestroyComponent();
+		SpawnedSmokeSound = nullptr;
+	}
+
 	if (SpawnedSmokeBlocker)
 	{
-		SpawnedSmokeBlocker->SetLifeSpan(FragSmoke->Duration);
+		SpawnedSmokeBlocker->Destroy();
+		SpawnedSmokeBlocker = nullptr;
 	}
 }
 

@@ -8,6 +8,8 @@ enum class EHUDState : uint8;
 struct FInputActionValue;
 enum class ETeam : uint8;
 enum class EMsgType : uint8;
+enum class EChatChannel : uint8;
+enum class ECommonInputType : uint8;
 
 UCLASS()
 class MUTATEARENA_API ABaseController : public AModularPlayerController
@@ -22,12 +24,21 @@ public:
 	
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void OnRep_PlayerState() override;
 	virtual void SetupInputComponent() override;
 	virtual void OnUnPossess() override;
+	void SyncLocalPlayerInfoToState();
+	void OnInputMethodChanged(ECommonInputType NewInputType);
 	UPROPERTY()
 	class ABaseMode* BaseMode;
 	UPROPERTY()
 	class ABaseGameState* BaseGameState;
+	UPROPERTY()
+	class UStorageSubsystem* StorageSubsystem;
+
+	void LookMouseWhenDead(const FInputActionValue& Value);
+	void LookStickWhenDead(const FInputActionValue& Value);
 
 	void ScoreboardButtonPressed(const FInputActionValue& Value);
 	void ScoreboardButtonReleased(const FInputActionValue& Value);
@@ -57,9 +68,6 @@ protected:
 	void AddGameLayout();
 
 public:
-	void FocusGame();
-	void FocusUI();
-
 	// 观战
 	UFUNCTION()
 	void SetPlayerSpectate();
@@ -84,11 +92,20 @@ protected:
 
 public:
 	UFUNCTION(Server, Reliable)
-	void ServerSendMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg = FString());
+	void ServerSendChatMsg(EChatChannel Channel, const FString& Msg);
+	UFUNCTION(Server, Reliable)
+	void ServerSendRadioMsg(int32 RadioIndex);
+	UFUNCTION(Client, Reliable)
+	void ClientReceiveMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel);
 	
 	UFUNCTION()
 	void GiveEquipment(FString EquipmentName);
 	
 	float LastActiveTime;
+
+private:
+	TArray<double> RecentServerChatTimes;
+	double ServerChatMutedUntil = -100.0;
+	double LastServerRadioTime = -100.0;
 	
 };

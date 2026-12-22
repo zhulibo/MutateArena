@@ -1,0 +1,152 @@
+#pragma once
+
+// 无周期二维伪随机哈希
+float RippleHash21(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031f);
+	p3 += dot(p3, p3.yzx + 33.33f);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// 返回 [-1, 1] 区间平滑二维值噪声
+float RippleNoise(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	float2 u = f * f * (3.0f - 2.0f * f);
+
+	float a = RippleHash21(i);
+	float b = RippleHash21(i + float2(1.0f, 0.0f));
+	float c = RippleHash21(i + float2(0.0f, 1.0f));
+	float d = RippleHash21(i + float2(1.0f, 1.0f));
+
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y) * 2.0f - 1.0f;
+}
+
+// 单道有机非对称水波环：独立 2D 域扭曲 + 轻微偏心 + 外陡内缓截面 + 波弧断裂与细沫侵蚀
+void EvalOrganicRippleRing(
+	float2 UV,
+	float2 CenterOffset,
+	float Time,
+	float Radius,
+	float FrontWidth,
+	float BackWidth,
+	float Amp,
+	float Distortion,
+	float ArcBreakThresh,
+	float ArcBreakSoft,
+	float Seed,
+	inout float OutHeight,
+	inout float OutSlope,
+	inout float2 OutGrad)
+{
+	if (Amp <= 0.0001f)
+	{
+		return;
+	}
+
+	float2 Delta = UV - (float2(0.5f, 0.5f) + CenterOffset);
+	float RawR = length(Delta);
+	float2 RadialDir = (RawR > 0.0001f) ? (Delta / RawR) : float2(1.0f, 0.0f);
+
+	// 每道波环独立采样的 2D 空间域扭曲，彻底打破多环平行死板感
+	float N1 = RippleNoise(UV * 6.5f + float2(Seed * 3.1f + Time * 0.22f, Seed * 1.7f - Time * 0.16f));
+	float N2 = RippleNoise(UV * 14.0f + float2(Seed * 7.3f - Time * 0.30f, Seed * 5.9f + Time * 0.24f));
+	float R = RawR + (N1 * 0.68f + N2 * 0.32f) * Distortion * 0.048f * smoothstep(0.02f, 0.10f, RawR);
+
+	// 非对称真实水波截面：外侧波前陡峭锐利，内侧波尾柔和拖散
+	float d = R - Radius;
+	float W = (d >= 0.0f) ? FrontWidth : BackWidth;
+	float InvW2 = 1.0f / max(W * W, 0.00001f);
+	float CoreH = exp(-(d * d) * InvW2);
+	float CoreSlope = CoreH * (-2.0f * d * InvW2);
+
+	// 基于单位方向向量的无缝波弧断裂，使次级尾波碎成自然月牙弧段
+	float ArcN = RippleNoise(RadialDir * 2.2f + float2(Seed * 4.3f - Time * 0.14f, Seed * 2.9f + Time * 0.11f)) * 0.5f + 0.5f;
+	float ArcMask = smoothstep(ArcBreakThresh, ArcBreakThresh + max(ArcBreakSoft, 0.01f), ArcN);
+
+	// 2D 细碎水沫侵蚀，消除平滑橡皮筋线条感
+	float FoamN = RippleNoise(UV * 22.0f + float2(Seed * 9.1f + Time * 0.18f, -Seed * 6.4f + Time * 0.15f)) * 0.5f + 0.5f;
+	float DetailMask = lerp(0.45f, 1.15f, FoamN);
+
+	float FinalAmp = Amp * ArcMask * DetailMask;
+	float LocalH = CoreH * FinalAmp;
+	float LocalSlope = CoreSlope * FinalAmp;
+
+	OutHeight += LocalH;
+	OutSlope += LocalSlope;
+	OutGrad += RadialDir * (LocalSlope * 0.014f);
+}
+
+// 程序化水面扩散涟漪（适配 Default Lit + Volumetric NonDirectional）：
+// 零贴图采样，直接返回 BaseColor，并输出 Emissive 与 Opacity
+float3 EvaluateWaterRipple(
+	float2 UV,
+	float Time,
+	float3 ParticleColor,
+	float ParticleAlpha,
+	float RingCount,
+	float Distortion,
+	float HighlightStrength,
+	out float3 OutEmissive,
+	out float OutOpacity)
+{
+	OutEmissive = float3(0.0f, 0.0f, 0.0f);
+	OutOpacity = 0.0f;
+
+	float RawR = length(UV - float2(0.5f, 0.5f));
+
+	// 在 Sprite 四边之前彻底衰减归零，杜绝方形裁切硬边
+	float EdgeMask = smoothstep(0.495f, 0.395f, RawR);
+	if (EdgeMask <= 0.0001f || ParticleAlpha <= 0.0001f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+
+	float TotalHeight = 0.0f;
+	float TotalSlope = 0.0f;
+	float2 TotalGrad = float2(0.0f, 0.0f);
+
+	// 主波：保持连贯骨架，但外陡内缓且带细腻水沫起伏
+	EvalOrganicRippleRing(
+		UV, float2(0.0f, 0.0f), Time,
+		0.380f, 0.020f, 0.068f, 1.00f,
+		Distortion, 0.06f, 0.38f, 1.0f,
+		TotalHeight, TotalSlope, TotalGrad);
+
+	// 次级尾波：轻微偏心、不等间距、明显更淡且自然断成月牙弧段
+	float W2 = saturate(RingCount - 1.0f);
+	EvalOrganicRippleRing(
+		UV, float2(0.018f, -0.014f), Time,
+		0.285f, 0.018f, 0.055f, 0.38f * W2,
+		Distortion * 1.15f, 0.38f, 0.28f, 4.7f,
+		TotalHeight, TotalSlope, TotalGrad);
+
+	// 第三道内波：更弱、更碎、仅作水面扰动点缀
+	float W3 = saturate(RingCount - 2.0f);
+	EvalOrganicRippleRing(
+		UV, float2(-0.016f, 0.019f), Time,
+		0.165f, 0.015f, 0.042f, 0.16f * W3,
+		Distortion * 1.25f, 0.48f, 0.26f, 9.3f,
+		TotalHeight, TotalSlope, TotalGrad);
+
+	// 内部轻量解析梯度，仅用于计算波峰高光
+	float2 Grad = TotalGrad * EdgeMask;
+	float3 FakeNormal = normalize(float3(-Grad.x, -Grad.y, 1.0f));
+
+	float Crest = saturate(TotalHeight * EdgeMask);
+	float3 KeyLightDir = normalize(float3(-0.35f, -0.45f, 0.82f));
+	// 放宽波峰高光范围，避免在阴影区只剩极窄亮线而环体发灰发黑
+	float SoftGlint = pow(saturate(dot(FakeNormal, KeyLightDir)), 6.0f) * HighlightStrength;
+
+	// 不再压暗 BaseColor，避免阴影下吃不到直射光导致水波变脏
+	float3 BaseTint = min(ParticleColor, float3(1.0f, 1.0f, 1.0f));
+	float3 BaseColor = BaseTint;
+
+	// 用轻量天空/水光托底自发光，确保阴影中波纹依然清透；HDR 溢出部分保留酸液荧光
+	float3 HdrGlow = max(ParticleColor - float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f));
+	OutEmissive = HdrGlow * (Crest * 0.90f) + BaseTint * (Crest * 0.35f + SoftGlint * Crest * 1.15f);
+	OutOpacity = saturate(Crest * 0.48f + SoftGlint * Crest * 0.35f) * saturate(ParticleAlpha);
+
+	return BaseColor;
+}

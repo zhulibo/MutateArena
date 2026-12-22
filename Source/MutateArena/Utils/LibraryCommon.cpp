@@ -3,7 +3,12 @@
 #include "ObfuscateWords.h"
 #include "Engine/GameInstance.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Internationalization/Culture.h"
+#include "Internationalization/StringTable.h"
+#include "MutateArena/Assets/Data/CommonAsset.h"
+#include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/Storage/SaveGameSetting.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -47,64 +52,74 @@ FString ULibraryCommon::GetNowFormatTime()
 
 FString ULibraryCommon::GetHashPrefix(const FString& Name)
 {
-	uint32 NameHash = GetTypeHash(Name);
-	
-	int32 AdjIndex = NameHash % ObfuscateDict::Adjectives.Num();
-	int32 NounIndex = (NameHash / ObfuscateDict::Adjectives.Num()) % ObfuscateDict::Nouns.Num();
-	
+	// 会话级随机盐：AdjNoun 称呼在每次重开游戏后随机变化，同一会话内保持一致，方便队友称呼
+	static const uint32 SessionSalt = FMath::Rand();
+	const uint32 NameHash = FCrc::StrCrc32(*Name, SessionSalt);
+
+	const int32 AdjIndex = NameHash % ObfuscateDict::Adjectives.Num();
+	const int32 NounIndex = (NameHash / ObfuscateDict::Adjectives.Num()) % ObfuscateDict::Nouns.Num();
+
 	return ObfuscateDict::Adjectives[AdjIndex] + ObfuscateDict::Nouns[NounIndex];
 }
 
-FString ULibraryCommon::ObfuscateName(FString Name, const UObject* Context)
+FString ULibraryCommon::ObfuscateName(const FString& Name, const UObject* Context)
 {
 	if (Context == nullptr || Name.IsEmpty()) return Name;
 
-	if (UGameInstance* GameInstance = Context->GetWorld()->GetGameInstance())
+	UWorld* World = Context->GetWorld();
+	UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	if (!GameInstance) return Name;
+
+	UStorageSubsystem* StorageSubsystem = GameInstance->GetSubsystem<UStorageSubsystem>();
+	// 已开启混淆
+	if (!StorageSubsystem || !StorageSubsystem->CacheSetting || !StorageSubsystem->CacheSetting->bObfuscateName)
 	{
-		UStorageSubsystem* StorageSubsystem = GameInstance->GetSubsystem<UStorageSubsystem>();
-		// 已开启混淆
-		if (StorageSubsystem && StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateName == true)
+		return Name;
+	}
+
+	// 优先比对本地 PlayerState（兼容 PIE / 离线），再回退 EOS 昵称
+	if (APlayerController* LocalPC = World->GetFirstPlayerController())
+	{
+		if (APlayerState* LocalPS = LocalPC->PlayerState)
 		{
-			UEOSSubsystem* EOSSubsystem = GameInstance->GetSubsystem<UEOSSubsystem>();
-			// 非本人名字
-			UE_LOG(LogTemp, Warning, TEXT("EOSSubsystem->GetPlayerName() %s Name %s"), *EOSSubsystem->GetPlayerName(), *Name);
-			if (EOSSubsystem && EOSSubsystem->GetPlayerName() != Name)
+			if (LocalPS->GetPlayerName() == Name)
 			{
-				// 静态缓存
-				static TMap<FString, FString> ObfuscatedNameCache;
-				
-				if (ObfuscatedNameCache.Num() > 1000)
-				{
-					ObfuscatedNameCache.Empty();
-				}
-				
-				if (FString* CachedName = ObfuscatedNameCache.Find(Name))
-				{
-					return *CachedName;
-				}
-
-				// 如果没命中缓存，则进行首次计算
-				FString XX = GetHashPrefix(Name);
-				FString YY = ObfuscateText(Name);
-				FString ResultName = FString::Printf(TEXT("%s-%s"), *XX, *YY);
-
-				ObfuscatedNameCache.Add(Name, ResultName);
-
-				return ResultName;
+				return Name;
 			}
 		}
 	}
+	if (UEOSSubsystem* EOSSubsystem = GameInstance->GetSubsystem<UEOSSubsystem>())
+	{
+		if (EOSSubsystem->GetPlayerName() == Name)
+		{
+			return Name;
+		}
+	}
 
-	return Name;
+	// 静态缓存
+	static TMap<FString, FString> ObfuscatedNameCache;
+	if (ObfuscatedNameCache.Num() > 1000)
+	{
+		ObfuscatedNameCache.Empty();
+	}
+
+	if (const FString* CachedName = ObfuscatedNameCache.Find(Name))
+	{
+		return *CachedName;
+	}
+
+	const FString ResultName = FString::Printf(TEXT("%s_%s"), *GetHashPrefix(Name), *ObfuscateText(Name));
+	ObfuscatedNameCache.Add(Name, ResultName);
+	return ResultName;
 }
 
-FString ULibraryCommon::ObfuscateServerName(FString Msg, const UObject* Context)
+FString ULibraryCommon::ObfuscateServerName(const FString& Msg, const UObject* Context)
 {
 	if (Context && Context->GetWorld() && Context->GetWorld()->GetGameInstance())
 	{
 		if (UStorageSubsystem* StorageSubsystem = Context->GetWorld()->GetGameInstance()->GetSubsystem<UStorageSubsystem>())
 		{
-			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateName == true)
+			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateName)
 			{
 				return ObfuscateText(Msg);
 			}
@@ -114,13 +129,13 @@ FString ULibraryCommon::ObfuscateServerName(FString Msg, const UObject* Context)
 	return Msg;
 }
 
-FString ULibraryCommon::ObfuscateTextChat(FString Msg, const UObject* Context)
+FString ULibraryCommon::ObfuscateTextChat(const FString& Msg, const UObject* Context)
 {
 	if (Context && Context->GetWorld() && Context->GetWorld()->GetGameInstance())
 	{
 		if (UStorageSubsystem* StorageSubsystem = Context->GetWorld()->GetGameInstance()->GetSubsystem<UStorageSubsystem>())
 		{
-			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateTextChat == true)
+			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateTextChat)
 			{
 				return ObfuscateText(Msg);
 			}
@@ -130,23 +145,17 @@ FString ULibraryCommon::ObfuscateTextChat(FString Msg, const UObject* Context)
 	return Msg;
 }
 
-FString ULibraryCommon::ObfuscateText(FString Text)
+FString ULibraryCommon::ObfuscateText(const FString& Text)
 {
 	FString ObfuscatedString;
-	static constexpr TCHAR ReplacementTable[] = TEXT("~!@#$%^&*()_+-={}|[]<>?,./");
-	static constexpr int32 TableSize = UE_ARRAY_COUNT(ReplacementTable) - 1; 
+	ObfuscatedString.Reserve(Text.Len() + 4);
+	static constexpr TCHAR ReplacementTable[] = TEXT("~!@#$%^&*()+={}|[]<>?/:");
+	static constexpr uint32 TableSize = UE_ARRAY_COUNT(ReplacementTable) - 1;
 
 	for (TCHAR Character : Text)
 	{
-		int32 AsciiOffset = static_cast<int32>(Character) % TableSize;
-        
-		// 防越界
-		if (AsciiOffset < 0 || AsciiOffset >= TableSize)
-		{
-			AsciiOffset = 0;
-		}
-
-		ObfuscatedString.AppendChar(ReplacementTable[AsciiOffset]);
+		const uint32 TableIndex = static_cast<uint32>(Character) % TableSize;
+		ObfuscatedString.AppendChar(ReplacementTable[TableIndex]);
 	}
 
 	return ObfuscatedString + FString::FromInt(Text.Len());
@@ -162,4 +171,24 @@ FString ULibraryCommon::GetLanguage()
 	}
 
 	return TEXT("en");
+}
+
+FText ULibraryCommon::GetLocalizedCommonText(const UObject* Context, const FString& Key)
+{
+	if (Context && Context->GetWorld() && Context->GetWorld()->GetGameInstance())
+	{
+		if (UAssetSubsystem* AssetSubsystem = Context->GetWorld()->GetGameInstance()->GetSubsystem<UAssetSubsystem>())
+		{
+			if (AssetSubsystem->CommonAsset && AssetSubsystem->CommonAsset->ST_Common)
+			{
+				FText TableText = FText::FromStringTable(AssetSubsystem->CommonAsset->ST_Common->GetStringTableId(), Key);
+				if (!TableText.IsEmpty())
+				{
+					return TableText;
+				}
+			}
+		}
+	}
+
+	return FText::FromString(Key);
 }

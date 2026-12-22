@@ -5,6 +5,15 @@
 #include "TextChat.generated.h"
 
 enum class ETeam : uint8;
+class UChatInputCapture;
+class UMsgLineButton;
+
+UENUM(BlueprintType)
+enum class EChatChannel : uint8
+{
+	All,
+	Team,
+};
 
 UENUM(BlueprintType)
 enum class EMsgType : uint8
@@ -31,7 +40,12 @@ class MUTATEARENA_API UTextChat : public UCommonUserWidget
 	GENERATED_BODY()
 
 public:
-	void ShowMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg = FString());
+	void ShowMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg = FString(), EChatChannel Channel = EChatChannel::All);
+	void OpenTextChatInput(UChatInputCapture* InCapture);
+	void CloseTextChatInput();
+	void ToggleChatChannel();
+	void InitInGameChat();
+	void ResetChat();
 
 	UPROPERTY(meta = (BindWidget))
 	class UCommonHierarchicalScrollBox* MsgContainer;
@@ -41,11 +55,9 @@ public:
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
-	
+
 	UPROPERTY()
 	class UEOSSubsystem* EOSSubsystem;
-	UPROPERTY()
-	class ABaseGameState* BaseGameState;
 	UPROPERTY()
 	class ABaseController* BaseController;
 	UPROPERTY()
@@ -53,14 +65,41 @@ protected:
 
 	UPROPERTY(meta = (BindWidget))
 	class UCommonButtonBase* MsgContainerHoverButton;
+	UPROPERTY(meta = (BindWidget))
+	class UCommonTextBlock* ChannelText;
 
 	void ShowTextChat();
+	bool IsInGameChat();
+	ETeam GetLocalTeam();
+	FString GetLocalPlayerName();
+	void NotifyPlayerActive();
+	void UpdateChannelDisplay();
+	void FocusEditableTextBoxNextTick();
 
 	UPROPERTY(EditAnywhere)
-	TSubclassOf<class UMsgLineButton> MsgLineButtonClass;
+	TSubclassOf<UMsgLineButton> MsgLineButtonClass;
+	UFUNCTION()
+	void OnMsgTextChanged(const FText& Text);
 	UFUNCTION()
 	void OnMsgCommitted(const FText& Text, ETextCommit::Type CommitMethod);
-	FString LastMsg;
-	void SendMsg();
+	bool SendMsg();
 
+	void ApplyMsgLineContent(UMsgLineButton* MsgLineButton);
+	void RefreshAllMsgLines();
+	void OnMsgLineClicked(UMsgLineButton* ClickedLine);
+
+	void ScheduleFadeOut();
+	void ClearFadeTimers();
+	void StartFadeOutStep();
+	void TickFadeOut();
+
+	TWeakObjectPtr<UChatInputCapture> ActiveInputCapture;
+	EChatChannel CurrentChannel = EChatChannel::All;
+	bool bIsClampingText = false;
+	TArray<double> RecentSendTimestamps;
+	double SendMutedUntil = -100.0;
+
+	FTimerHandle FadeOutDelayTimerHandle;
+	FTimerHandle FadeOutTickTimerHandle;
+	float CurrentFadeAlpha = 1.f;
 };

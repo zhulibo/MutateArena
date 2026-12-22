@@ -14,8 +14,10 @@
 #include "Components/AudioComponent.h"
 #include "Components/SphereComponent.h"
 #include "MutateArena/GameStates/BaseGameState.h"
+#include "MutateArena/Equipments/Sub/VoxelSmokeVolume.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
 #include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/System/Chemistry/ChemistryComponent.h"
 #include "MutateArena/Utils/LibraryCombat.h"
 
 AFireBottle::AFireBottle()
@@ -24,12 +26,26 @@ AFireBottle::AFireBottle()
 
 	FireSphere = CreateDefaultSubobject<USphereComponent>(TEXT("FireSphere")); // 修改了这里的名字以防跟SmokeSphere混淆
 	FireSphere->SetupAttachment(RootComponent);
+	FireSphere->SetCollisionObjectType(ECC::Chemistry);
 	FireSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FireSphere->SetCollisionResponseToAllChannels(ECR_Ignore);
+	FireSphere->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	FireSphere->SetCollisionResponseToChannel(ECC::Chemistry, ECR_Overlap);
+	FireSphere->SetGenerateOverlapEvents(true);
+
+	ChemistryComp = CreateDefaultSubobject<UChemistryComponent>(TEXT("ChemistryComp"));
+	ChemistryComp->ElementTags.AddTag(TAG_CHEM_ELEMENT_FIRE);
+	ChemistryComp->bStimulusActive = false;
 }
 
 void AFireBottle::ThrowOut()
 {
 	Super::ThrowOut();
+
+	if (ChemistryComp)
+	{
+		ChemistryComp->SetStimulusActive(true);
+	}
 }
 
 void AFireBottle::BeginPlay()
@@ -44,6 +60,13 @@ void AFireBottle::BeginPlay()
 		FireSphere->SetSphereRadius(FragFireBottle->FireRadius);
 	}
 
+	if (ChemistryComp)
+	{
+		ChemistryComp->BindVolume(CollisionSphere);
+		ChemistryComp->BindVolume(FireSphere);
+		ChemistryComp->OnReaction.AddDynamic(this, &ThisClass::OnChemistryReaction);
+	}
+
 	// 只有服务器需要关心碰撞逻辑来触发爆炸
 	if (HasAuthority())
 	{
@@ -51,16 +74,57 @@ void AFireBottle::BeginPlay()
 	}
 }
 
+void AFireBottle::OnChemistryReaction(const FChemistryReactionContext& Context)
+{
+	if (Context.ReactionTag.MatchesTag(TAG_CHEM_REACTION_EXTINGUISH))
+	{
+		// 体素烟雾精筛：确保火点真正被烟雾体素覆盖，防止隔墙灭火
+		if (const AVoxelSmokeVolume* VoxelSmoke = Cast<AVoxelSmokeVolume>(Context.SourceActor.Get()))
+		{
+			if (!VoxelSmoke->IsWorldPointInSmoke(GetActorLocation()))
+			{
+				return;
+			}
+		}
+
+		ServerExtinguish();
+	}
+}
+
+void AFireBottle::ServerExtinguish()
+{
+	if (!HasAuthority() || bIsExtinguished) return;
+
+	bIsExtinguished = true;
+	bHasExploded = true;
+	GetWorldTimerManager().ClearTimer(DetectTimerHandle);
+	if (FireSphere)
+	{
+		FireSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	MulticastExtinguishEffects();
+	SetLifeSpan(0.5f);
+}
+
 void AFireBottle::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
 {
 	if (HasAuthority() && !bHasExploded)
 	{
 		bHasExploded = true;
+		if (bIsExtinguished) return;
+
+		FireSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		if (ChemistryComp)
+		{
+			ChemistryComp->EvaluateCurrentOverlaps();
+		}
+		if (bIsExtinguished)
+		{
+			return;
+		}
 
 		MulticastExplodeEffects();
 
-		FireSphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		
 		// 开启服务器伤害循环定时器
 		GetWorldTimerManager().SetTimer(DetectTimerHandle, this, &ThisClass::ServerDetectActors, 1.f, true);
 
@@ -109,23 +173,11 @@ void AFireBottle::MulticastExplodeEffects_Implementation()
 
 void AFireBottle::ServerDetectActors()
 {
-	if (!HasAuthority()) return;
+	if (!HasAuthority() || bIsExtinguished) return;
 
 	TArray<AActor*> OverlappingActors;
 	FireSphere->GetOverlappingActors(OverlappingActors, AActor::StaticClass());
 
-	// 烟雾灭火
-	for (AActor* OverlapActor : OverlappingActors)
-	{
-		if (OverlapActor && OverlapActor->ActorHasTag(ActorTags::SmokeActor))
-		{
-			MulticastExtinguishEffects();
-			
-			SetLifeSpan(0.5f);
-			return;
-		}
-	}
-	
 	// 酸雨灭火
 	if (ABaseGameState* GameState = GetWorld()->GetGameState<ABaseGameState>())
 	{
@@ -149,6 +201,7 @@ void AFireBottle::ServerDetectActors()
 
 			if (!bIsIndoors)
 			{
+				GetWorldTimerManager().ClearTimer(DetectTimerHandle);
 				MulticastExtinguishEffects();
 				SetLifeSpan(0.5f);
 				return;
@@ -194,6 +247,21 @@ void AFireBottle::ServerDetectActors()
 
 void AFireBottle::MulticastExtinguishEffects_Implementation()
 {
+	if (ProjectileMovement)
+	{
+		ProjectileMovement->StopMovementImmediately();
+	}
+
+	if (CollisionSphere)
+	{
+		CollisionSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (EquipmentMesh)
+	{
+		EquipmentMesh->SetVisibility(false);
+	}
+
 	if (FragFireBottle->ExtinguishSound)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, FragFireBottle->ExtinguishSound, GetActorLocation());

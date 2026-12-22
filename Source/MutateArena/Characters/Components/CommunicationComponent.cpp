@@ -31,17 +31,14 @@ void UCommunicationComponent::OnRegister()
 
 void UCommunicationComponent::SendRadio(int32 RadioIndex)
 {
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastRadioSendTime < 1.0) return;
+	LastRadioSendTime = Now;
+
 	ABaseController* BaseController = Cast<ABaseController>(BaseChar->GetController());
-	ABasePlayerState* BasePlayerState = BaseChar->GetPlayerState<ABasePlayerState>();
-	if (AssetSubsystem == nullptr) AssetSubsystem = GetWorld()->GetGameInstance()->GetSubsystem<UAssetSubsystem>();
-	if (BaseController && BasePlayerState && AssetSubsystem && AssetSubsystem->CommonAsset)
+	if (BaseController)
 	{
-		BaseController->ServerSendMsg(
-			EMsgType::Radio,
-			BasePlayerState->Team,
-			BasePlayerState->GetPlayerName(),
-			AssetSubsystem->CommonAsset->RadioTexts[RadioIndex]
-		);
+		BaseController->ServerSendRadioMsg(RadioIndex);
 	}
 
 	LocalPlayRadioSound(RadioIndex);

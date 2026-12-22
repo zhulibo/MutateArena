@@ -6,6 +6,8 @@
 
 class UAudioComponent;
 class UFragFireBottle;
+class UChemistryComponent;
+struct FChemistryReactionContext;
 
 UCLASS()
 class MUTATEARENA_API AFireBottle : public AThrowable
@@ -25,6 +27,9 @@ public:
 
 	UPROPERTY(VisibleAnywhere)
 	class USphereComponent* FireSphere;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	TObjectPtr<UChemistryComponent> ChemistryComp;
 	
 	UPROPERTY()
 	class UNiagaraComponent* SpawnedFireEffect;
@@ -40,7 +45,7 @@ public:
 	void MulticastExplodeEffects();
 
 	// 多播灭火表现
-	UFUNCTION(NetMulticast, Unreliable)
+	UFUNCTION(NetMulticast, Reliable)
 	void MulticastExtinguishEffects();
 
 	UPROPERTY()
@@ -51,7 +56,13 @@ public:
 	void ServerDetectActors();
 
 private:
+	UFUNCTION()
+	void OnChemistryReaction(const FChemistryReactionContext& Context);
+
+	void ServerExtinguish();
+
 	// 防止单帧多次碰撞导致重复爆炸
 	bool bHasExploded = false;
+	bool bIsExtinguished = false;
 	
 };

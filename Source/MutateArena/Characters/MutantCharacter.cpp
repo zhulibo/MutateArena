@@ -36,6 +36,7 @@ AMutantCharacter::AMutantCharacter(const FObjectInitializer& ObjectInitializer)
 
 	BloodColor = Colors::Green;
 	HurtDamageRange = FVector2D(40.f, 100.f);
+	MeleeHurtDamageRange = FVector2D(80.f, 600.f);
 
 	Tags.Add(ActorTags::MutantCharacter);
 

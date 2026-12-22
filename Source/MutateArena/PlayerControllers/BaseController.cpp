@@ -4,10 +4,10 @@
 #include "CommonInputTypeEnum.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
-#include "Input/CommonUIActionRouterBase.h"
 #include "Input/CommonUIInputTypes.h"
 #include "TimerManager.h"
 #include "Engine/GameInstance.h"
+#include "Kismet/GameplayStatics.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/System/PlayerSubsystem.h"
@@ -18,10 +18,17 @@
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "GameFramework/PlayerState.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
+#include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/Characters/Data/InputAsset.h"
+#include "MutateArena/Assets/Data/CommonAsset.h"
+#include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/System/AssetSubsystem.h"
+#include "MutateArena/System/GameplayTags.h"
+#include "MutateArena/System/Storage/SaveGameSetting.h"
+#include "MutateArena/System/Storage/StorageSubsystem.h"
 #include "MutateArena/System/UISubsystem.h"
+#include "MutateArena/UI/TextChat/TextChat.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 
 #define LOCTEXT_NAMESPACE "ABaseController"
@@ -39,9 +46,64 @@ void ABaseController::BeginPlay()
 			PlayerSubsystem->AddNotifyLayout();
 		}
 
+		if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
+		{
+			CommonInputSubsystem->OnInputMethodChangedNative.AddUObject(this, &ThisClass::OnInputMethodChanged);
+		}
+		SyncLocalPlayerInfoToState();
+
 		AddGameLayout();
 		
 		LastActiveTime = GetWorld()->GetTimeSeconds();
+	}
+}
+
+void ABaseController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (IsLocalController())
+	{
+		if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
+		{
+			CommonInputSubsystem->OnInputMethodChangedNative.RemoveAll(this);
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void ABaseController::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+
+	if (IsLocalController())
+	{
+		SyncLocalPlayerInfoToState();
+	}
+}
+
+void ABaseController::SyncLocalPlayerInfoToState()
+{
+	ABasePlayerState* PS = GetPlayerState<ABasePlayerState>();
+	if (PS == nullptr) return;
+
+	const FString LocalPlatform = UGameplayStatics::GetPlatformName();
+	PS->PlatformName = LocalPlatform;
+	PS->ServerSetPlatformName(LocalPlatform);
+
+	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
+	{
+		const ECommonInputType CurrentInputType = CommonInputSubsystem->GetCurrentInputType();
+		PS->InputType = CurrentInputType;
+		PS->ServerSetInputType(CurrentInputType);
+	}
+}
+
+void ABaseController::OnInputMethodChanged(ECommonInputType NewInputType)
+{
+	if (ABasePlayerState* PS = GetPlayerState<ABasePlayerState>())
+	{
+		PS->InputType = NewInputType;
+		PS->ServerSetInputType(NewInputType);
 	}
 }
 
@@ -55,8 +117,9 @@ void ABaseController::SetupInputComponent()
 		{
 			if (!AssetSubsystem->InputAsset) return;
 			
-			EIC->BindAction(AssetSubsystem->InputAsset->ScoreboardAction, ETriggerEvent::Triggered, this, &ThisClass::ScoreboardButtonPressed);
+			EIC->BindAction(AssetSubsystem->InputAsset->ScoreboardAction, ETriggerEvent::Started, this, &ThisClass::ScoreboardButtonPressed);
 			EIC->BindAction(AssetSubsystem->InputAsset->ScoreboardAction, ETriggerEvent::Completed, this, &ThisClass::ScoreboardButtonReleased);
+			EIC->BindAction(AssetSubsystem->InputAsset->ScoreboardAction, ETriggerEvent::Canceled, this, &ThisClass::ScoreboardButtonReleased);
 			
 			EIC->BindAction(AssetSubsystem->InputAsset->PauseMenuAction, ETriggerEvent::Triggered, this, &ThisClass::PauseMenuButtonPressed);
 #if !UE_BUILD_SHIPPING
@@ -69,8 +132,42 @@ void ABaseController::SetupInputComponent()
 			EIC->BindAction(AssetSubsystem->InputAsset->RadialMenuSelectAction, ETriggerEvent::Triggered, this, &ThisClass::RadialMenuSelect);
 
 			EIC->BindAction(AssetSubsystem->InputAsset->TextChatAction, ETriggerEvent::Triggered, this, &ThisClass::TextChat);
+			EIC->BindAction(AssetSubsystem->InputAsset->LookMouseAction, ETriggerEvent::Triggered, this, &ThisClass::LookMouseWhenDead);
+			EIC->BindAction(AssetSubsystem->InputAsset->LookStickAction, ETriggerEvent::Triggered, this, &ThisClass::LookStickWhenDead);
 		}
 	}
+}
+
+void ABaseController::LookMouseWhenDead(const FInputActionValue& Value)
+{
+	ABaseCharacter* DeadChar = Cast<ABaseCharacter>(GetPawn());
+	if (!DeadChar || !DeadChar->CanManuallyOrbitDeathCamera()) return;
+
+	const FVector2D AxisVector = Value.Get<FVector2D>();
+	if (AxisVector.IsNearlyZero()) return;
+
+	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
+	if (!StorageSubsystem || !StorageSubsystem->CacheSetting) return;
+
+	DeadChar->NotifyDeathCameraManualControl();
+	AddYawInput(AxisVector.X * StorageSubsystem->CacheSetting->MouseSensitivity);
+	AddPitchInput(AxisVector.Y * StorageSubsystem->CacheSetting->MouseSensitivity);
+}
+
+void ABaseController::LookStickWhenDead(const FInputActionValue& Value)
+{
+	ABaseCharacter* DeadChar = Cast<ABaseCharacter>(GetPawn());
+	if (!DeadChar || !DeadChar->CanManuallyOrbitDeathCamera()) return;
+
+	const FVector2D AxisVector = Value.Get<FVector2D>();
+	if (AxisVector.IsNearlyZero()) return;
+
+	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
+	if (!StorageSubsystem || !StorageSubsystem->CacheSetting) return;
+
+	DeadChar->NotifyDeathCameraManualControl();
+	AddYawInput(AxisVector.X * StorageSubsystem->CacheSetting->ControllerSensitivity);
+	AddPitchInput(AxisVector.Y * StorageSubsystem->CacheSetting->ControllerSensitivity);
 }
 
 void ABaseController::Tick(float DeltaSeconds)
@@ -133,6 +230,8 @@ void ABaseController::DebugMenuButtonPressed(const FInputActionValue& Value)
 
 void ABaseController::RadialMenuButtonPressed(const FInputActionValue& Value)
 {
+	if (IsInState(NAME_Spectating)) return;
+
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetLocalPlayer()))
 	{
 		UISubsystem->ShowRadialMenu.Broadcast(true);
@@ -166,7 +265,7 @@ void ABaseController::RadialMenuSelect(const FInputActionValue& Value)
 
 void ABaseController::TextChat(const FInputActionValue& Value)
 {
-	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetWorld()->GetFirstLocalPlayerFromController()))
+	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
 	{
 		if (CommonInputSubsystem->GetCurrentInputType() != ECommonInputType::MouseAndKeyboard)
 		{
@@ -174,10 +273,18 @@ void ABaseController::TextChat(const FInputActionValue& Value)
 		}
 	}
 
-	FocusUI();
-
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetLocalPlayer()))
 	{
+		if (UCommonActivatableWidgetStack* MenuStack = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU))
+		{
+			if (MenuStack->GetActiveWidget() != nullptr)
+			{
+				return;
+			}
+		}
+
+		UISubsystem->ShowRadialMenu.Broadcast(false);
+		UISubsystem->ShowScoreboard.Broadcast(false);
 		UISubsystem->ShowTextChat.Broadcast();
 	}
 }
@@ -235,33 +342,6 @@ void ABaseController::AddGameLayout()
 		{
 			GameLayout->GameStack->AddWidget(GameLayout->TeamDeadMatchContainerClass);
 		}
-	}
-}
-
-void ABaseController::FocusGame()
-{
-	if (UCommonUIActionRouterBase* ActionRouter = ULocalPlayer::GetSubsystem<UCommonUIActionRouterBase>(GetLocalPlayer()))
-	{
-		// 行内聊天等常驻非栈控件关闭时，通过 ActionRouter 恢复游戏输入并永久捕获鼠标，避免原生 SetInputMode 与 CommonUI 状态冲突
-		ActionRouter->SetActiveUIInputConfig(FUIInputConfig(
-			ECommonInputMode::Game,
-			EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown,
-			EMouseLockMode::LockOnCapture
-		));
-	}
-}
-
-void ABaseController::FocusUI()
-{
-	if (UCommonUIActionRouterBase* ActionRouter = ULocalPlayer::GetSubsystem<UCommonUIActionRouterBase>(GetLocalPlayer()))
-	{
-		// 行内聊天等常驻非栈控件激活时，通过 ActionRouter 临时切到菜单输入并释放鼠标捕获、显示光标
-		ActionRouter->SetActiveUIInputConfig(FUIInputConfig(
-			ECommonInputMode::Menu,
-			EMouseCaptureMode::NoCapture,
-			EMouseLockMode::DoNotLock,
-			false
-		));
 	}
 }
 
@@ -327,7 +407,7 @@ void ABaseController::SetViewTarget(class AActor* NewViewTarget, FViewTargetTran
 	
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetLocalPlayer()))
 	{
-		UISubsystem->OnViewTargetChange.Broadcast(NewViewTarget);
+		UISubsystem->OnViewTargetChange.Broadcast(GetViewTarget());
 	}
 }
 
@@ -371,12 +451,99 @@ void ABaseController::HandleLeavingMap()
 	}
 }
 
-void ABaseController::ServerSendMsg_Implementation(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg)
+void ABaseController::ServerSendChatMsg_Implementation(EChatChannel Channel, const FString& Msg)
 {
-	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-	if (BaseGameState)
+	FString TrimmedMsg = Msg.TrimStartAndEnd();
+	if (TrimmedMsg.IsEmpty() || TrimmedMsg.Len() > 60) return;
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < ServerChatMutedUntil) return;
+
+	RecentServerChatTimes.RemoveAll([Now](double Time) { return Now - Time > 5.0; });
+	if (!RecentServerChatTimes.IsEmpty() && (Now - RecentServerChatTimes.Last()) < 0.4) return;
+	if (RecentServerChatTimes.Num() >= 4)
 	{
-		BaseGameState->MulticastSendMsg(MsgType, Team, PlayerName, Msg);
+		ServerChatMutedUntil = Now + 3.0;
+		return;
+	}
+	RecentServerChatTimes.Add(Now);
+
+	ABasePlayerState* SenderPS = GetPlayerState<ABasePlayerState>();
+	if (!SenderPS) return;
+
+	if (Channel == EChatChannel::Team && SenderPS->Team != ETeam::NoTeam)
+	{
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (ABaseController* TargetPC = Cast<ABaseController>(It->Get()))
+			{
+				if (ABasePlayerState* TargetPS = TargetPC->GetPlayerState<ABasePlayerState>())
+				{
+					if (TargetPS->Team == SenderPS->Team)
+					{
+						TargetPC->ClientReceiveMsg(EMsgType::Msg, SenderPS->Team, SenderPS->GetPlayerName(), TrimmedMsg, EChatChannel::Team);
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
+		if (BaseGameState)
+		{
+			BaseGameState->MulticastSendMsg(EMsgType::Msg, SenderPS->Team, SenderPS->GetPlayerName(), TrimmedMsg, EChatChannel::All);
+		}
+	}
+}
+
+void ABaseController::ServerSendRadioMsg_Implementation(int32 RadioIndex)
+{
+	UAssetSubsystem* AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
+	if (AssetSubsystem == nullptr || AssetSubsystem->CommonAsset == nullptr || !AssetSubsystem->CommonAsset->RadioTexts.IsValidIndex(RadioIndex))
+	{
+		return;
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastServerRadioTime < 1.0) return;
+	LastServerRadioTime = Now;
+
+	ABasePlayerState* SenderPS = GetPlayerState<ABasePlayerState>();
+	if (!SenderPS) return;
+
+	const FString RadioIndexStr = FString::FromInt(RadioIndex);
+	if (SenderPS->Team != ETeam::NoTeam)
+	{
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (ABaseController* TargetPC = Cast<ABaseController>(It->Get()))
+			{
+				if (ABasePlayerState* TargetPS = TargetPC->GetPlayerState<ABasePlayerState>())
+				{
+					if (TargetPS->Team == SenderPS->Team)
+					{
+						TargetPC->ClientReceiveMsg(EMsgType::Radio, SenderPS->Team, SenderPS->GetPlayerName(), RadioIndexStr, EChatChannel::Team);
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
+		if (BaseGameState)
+		{
+			BaseGameState->MulticastSendMsg(EMsgType::Radio, SenderPS->Team, SenderPS->GetPlayerName(), RadioIndexStr, EChatChannel::All);
+		}
+	}
+}
+
+void ABaseController::ClientReceiveMsg_Implementation(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel)
+{
+	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetLocalPlayer()))
+	{
+		UISubsystem->OnReceiveMsg.Broadcast(MsgType, Team, PlayerName, Msg, Channel);
 	}
 }
 

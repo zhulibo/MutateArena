@@ -14,6 +14,7 @@
 #include "Components/VerticalBox.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MutateArena/Characters/HumanCharacter.h"
+#include "MutateArena/Equipments/Sub/VoxelSmokeVolume.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 
@@ -168,7 +169,7 @@ void UOverheadWidget::TraceOverheadWidget()
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(TraceOverheadWidget), false);
 	QueryParams.AddIgnoredActor(CurrentViewTarget);
 	QueryParams.AddIgnoredActor(BaseCharacter.Get());
-	if (APawn* LocalPawn = LocalBaseController->GetPawn())
+	if (APawn* LocalPawn = LocalBaseController->GetPawnOrSpectator())
 	{
 		QueryParams.AddIgnoredActor(LocalPawn);
 	}
@@ -182,7 +183,7 @@ void UOverheadWidget::TraceOverheadWidget()
 	}
 
 	bool bHit = GetWorld()->LineTraceSingleByChannel(HitResult, Start, End, ECC_Visibility, QueryParams);
-	if (bHit)
+	if (bHit || AVoxelSmokeVolume::IsLineBlockedBySmoke(GetWorld(), Start, End))
 	{
 		SetVisibility(ESlateVisibility::Hidden);
 		return;

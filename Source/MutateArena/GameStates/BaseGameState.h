@@ -9,6 +9,7 @@ class AEnvironmentManager;
 class ABasePlayerState;
 enum class ETeam : uint8;
 enum class EMsgType : uint8;
+enum class EChatChannel : uint8;
 
 UCLASS()
 class MUTATEARENA_API ABaseGameState : public AModularGameState
@@ -45,7 +46,7 @@ public:
 	void MulticastMeleeLog(const FText& AttackerName, const FText& CauserName, const FText& DamagedName);
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastSendMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg = FString());
+	void MulticastSendMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel);
 	
 	void AddEquipment(AEquipment* InEquipment);
 	void RemoveEquipment(AEquipment* InEquipment);

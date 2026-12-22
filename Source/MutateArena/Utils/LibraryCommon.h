@@ -20,12 +20,13 @@ public:
 	static FString GetNowFormatTime();
 
 	static FString GetHashPrefix(const FString& Name);
-	static FString ObfuscateName(FString PlayerName, const UObject* Context);
-	static FString ObfuscateServerName(FString Msg, const UObject* Context);
-	static FString ObfuscateTextChat(FString Msg, const UObject* Context);
-	static FString ObfuscateText(FString Text);
+	static FString ObfuscateName(const FString& PlayerName, const UObject* Context);
+	static FString ObfuscateServerName(const FString& Msg, const UObject* Context);
+	static FString ObfuscateTextChat(const FString& Msg, const UObject* Context);
+	static FString ObfuscateText(const FString& Text);
 
 	static FString GetLanguage();
+	static FText GetLocalizedCommonText(const UObject* Context, const FString& Key);
 
 	// 获取UMG子集
 	template<typename T>

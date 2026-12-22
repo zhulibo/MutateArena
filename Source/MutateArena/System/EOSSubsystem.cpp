@@ -216,7 +216,7 @@ void UEOSSubsystem::CreateLobby()
 	Params.Attributes.Emplace(LobbyAttrs::Version, ULibraryCommon::GetProjectVersion());
 	Params.Attributes.Emplace(LobbyAttrs::ServerName, FString(TEXT("Default Name")));
 	Params.Attributes.Emplace(LobbyAttrs::ModeName, GameModes::Mutation.ToString());
-	Params.Attributes.Emplace(LobbyAttrs::MatchRound, FString(TEXT("ConstructionSite")));
+	Params.Attributes.Emplace(LobbyAttrs::MapName, FString(TEXT("ConstructionSite")));
 	Params.Attributes.Emplace(LobbyAttrs::MatchRound, static_cast<int64>(GameModes::DefaultMatchRound));
 	Params.Attributes.Emplace(LobbyAttrs::MatchTime, static_cast<int64>(GameModes::DefaultMatchTime));
 	Params.Attributes.Emplace(LobbyAttrs::Status, static_cast<int64>(0));
@@ -279,7 +279,7 @@ void UEOSSubsystem::FindLobbies(FString LobbyName, FName GameMode, FName MapName
 	if (MapName != GameModes::All)
 	{
 		Params.Filters.Emplace(FFindLobbySearchFilter{
-			LobbyAttrs::MatchRound,
+			LobbyAttrs::MapName,
 			ESchemaAttributeComparisonOp::Equals,
 			MapName.ToString()
 		});
@@ -642,7 +642,7 @@ FString UEOSSubsystem::GetLobbyMapName()
 {
 	if (CurLobby)
 	{
-		if (const FSchemaVariant* Attr = CurLobby->Attributes.Find(LobbyAttrs::MatchRound))
+		if (const FSchemaVariant* Attr = CurLobby->Attributes.Find(LobbyAttrs::MapName))
 		{
 			return Attr->GetString();
 		}
