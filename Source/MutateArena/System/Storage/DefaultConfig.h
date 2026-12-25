@@ -41,9 +41,7 @@ public:
 	UPROPERTY()
 	FName Language;
 	UPROPERTY()
-	bool bObfuscateName = false;
-	UPROPERTY()
-	bool bObfuscateTextChat = false;
+	bool bStreamerMode = false;
 
 	UPROPERTY()
 	float MouseSensitivity = .6f;

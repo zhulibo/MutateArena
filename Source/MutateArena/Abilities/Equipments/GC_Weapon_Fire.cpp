@@ -73,7 +73,12 @@ bool UGC_Weapon_Fire::OnExecute_Implementation(AActor* MyTarget, const FGameplay
 		const int32 SpreadSeed = Parameters.AbilityLevel > 0
 			? Parameters.AbilityLevel
 			: ShotCount;
-		CurWeapon->SpawnProjectile(Parameters.Location, ShotCount, SpreadSeed);
+		FVector SpawnLocation;
+		FVector MuzzleLocation;
+		if (CurWeapon->GetFireLocations(SpawnLocation, MuzzleLocation))
+		{
+			CurWeapon->SpawnProjectile(SpawnLocation, Parameters.Location, ShotCount, SpreadSeed);
+		}
 	}
 
     return Super::OnExecute_Implementation(MyTarget, Parameters);

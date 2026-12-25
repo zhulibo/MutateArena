@@ -1,0 +1,250 @@
+#pragma once
+
+// 无周期伪随机哈希，避免大时间跨度下 sin 精度退化
+float PortalHash21(float2 p)
+{
+	float3 p3 = frac(float3(p.x, p.y, p.x) * 0.1031f);
+	p3 += dot(p3, p3.yzx + 33.33f);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+float PortalValueNoise(float2 p)
+{
+	float2 i = floor(p);
+	float2 f = frac(p);
+	float2 u = f * f * (3.0f - 2.0f * f);
+
+	float a = PortalHash21(i);
+	float b = PortalHash21(i + float2(1.0f, 0.0f));
+	float c = PortalHash21(i + float2(0.0f, 1.0f));
+	float d = PortalHash21(i + float2(1.0f, 1.0f));
+
+	return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+// 分形噪声（用于空间扭曲场与休眠态漩涡星云）
+float PortalFBM(float2 p)
+{
+	float v = 0.0f;
+	float amp = 0.5f;
+	float2x2 rot = float2x2(0.80f, -0.60f, 0.60f, 0.80f);
+
+	[unroll]
+	for (int i = 0; i < 4; ++i)
+	{
+		v += amp * PortalValueNoise(p);
+		p = mul(rot, p) * 2.03f + float2(11.7f, 5.3f);
+		amp *= 0.5f;
+	}
+	return v;
+}
+
+// 锐利脊状电弧噪声（1 - |2n - 1|）：生成《死锁》门童传送门边缘跳动的裂隙闪电丝
+float PortalRidgedArc(float2 p)
+{
+	float sum = 0.0f;
+	float amp = 0.58f;
+	float weight = 1.0f;
+	float2x2 rot = float2x2(0.866f, -0.50f, 0.50f, 0.866f);
+
+	[unroll]
+	for (int i = 0; i < 3; ++i)
+	{
+		float n = PortalValueNoise(p);
+		float ridge = 1.0f - abs(n * 2.0f - 1.0f);
+		ridge = ridge * ridge * weight;
+		weight = saturate(ridge * 1.8f);
+		sum += ridge * amp;
+		p = mul(rot, p) * 2.15f + float2(7.1f, 19.3f);
+		amp *= 0.5f;
+	}
+	return sum;
+}
+
+// 计算矩形门框内侧的边缘距离与指向门心的平滑法向
+void EvalPortalRectMetrics(float2 InnerUV, out float OutEdgeDist, out float2 OutInwardDir)
+{
+	float dL = InnerUV.x;
+	float dR = 1.0f - InnerUV.x;
+	float dT = InnerUV.y;
+	float dB = 1.0f - InnerUV.y;
+
+	OutEdgeDist = min(min(dL, dR), min(dT, dB));
+
+	// 指向门心的平滑法向（用于向内折射拉扯与切向旋流）
+	float2 Centered = float2(0.5f, 0.5f) - InnerUV;
+	float CenterLen = length(Centered);
+	OutInwardDir = (CenterLen > 1e-4f) ? (Centered / CenterLen) : float2(0.0f, 1.0f);
+}
+
+// 休眠态 / 超远距离淡出时的深邃次元能量漩涡背景
+float3 EvalPortalDormantVortex(float2 InnerUV, float Time, float3 ArcColor, float3 GlowColor)
+{
+	float2 P = (InnerUV - 0.5f) * 2.0f;
+	float R = length(P);
+
+	// 纯二维旋转矩阵螺旋扭曲（避免中心点 atan2(0,0) 奇点与三角反函数开销）
+	float Twist = (1.25f - saturate(R) * 0.75f) * 2.4f - Time * 0.75f;
+	float s, c;
+	sincos(Twist, s, c);
+	float2 SwirlUV = float2(P.x * c - P.y * s, P.x * s + P.y * c) * 2.2f;
+
+	float Nebula1 = PortalFBM(SwirlUV + float2(Time * 0.18f, -Time * 0.14f));
+	float Nebula2 = PortalFBM(SwirlUV * 1.8f - float2(Time * 0.25f, Time * 0.21f));
+	float Filaments = PortalRidgedArc(SwirlUV * 2.1f + Nebula1 * 1.2f + Time * 0.35f);
+
+	float3 DeepVoid = float3(0.015f, 0.032f, 0.055f);
+	float3 CyanMist = GlowColor * (Nebula1 * Nebula2 * 1.15f);
+	float3 GoldThreads = ArcColor * pow(saturate(Filaments), 3.0f) * 1.35f;
+
+	return DeepVoid + CyanMist + GoldThreads;
+}
+
+/**
+ * 《死锁》(Deadlock) 门童风格实时透视传送门主着色入口
+ * 材质配置：Domain = Surface, BlendMode = Opaque, ShadingModel = Unlit, TwoSided = true
+ *
+ * @param PortalTex         实时对侧相机捕获的 HDR RenderTarget (RTF_RGBA16f, SCS_FinalColorHDR)
+ * @param PortalTexSampler  PortalTex 采样器
+ * @param ScreenUV          ScreenPosition 节点的 ViewportUV 输出 [0..1]
+ * @param MeshUV            传送门平面网格 UV (TexCoord[0], [0..1])
+ * @param PortalParams      由 C++ 每帧同步：(UVScaleX, UVScaleY, PortalActiveAlpha, SceneBrightness)
+ * @param EyeAdaptation     EyeAdaptation 节点输出，用于抵消主视口二次曝光，保持单次 ACES 色调映射一致性
+ * @param Time              Time 节点输出（秒）
+ * @param ArcColor          边缘裂隙主电弧颜色（门童金黄：1.0, 0.76, 0.20）
+ * @param GlowColor         边缘内层空间波纹辉光颜色（次元青蓝：0.25, 0.78, 1.0）
+ * @param RimWidth          边缘空间扭曲与能量带宽度（默认 0.14）
+ * @param WarpStrength      边缘屏幕空间折射扭曲强度（默认 0.022，门中心区域严格为 0 保证瞄准零视差）
+ * @param FrameWidth        外圈复古暗金门框宽度（默认 0.022；若外接独立 3D 门框模型可设为 0）
+ */
+float3 EvaluateTeleportPortal(
+	Texture2D PortalTex,
+	SamplerState PortalTexSampler,
+	float2 ScreenUV,
+	float2 MeshUV,
+	float4 PortalParams,
+	float EyeAdaptation,
+	float Time,
+	float3 ArcColor,
+	float3 GlowColor,
+	float RimWidth,
+	float WarpStrength,
+	float FrameWidth)
+{
+	float SafeEyeAdapt = max(EyeAdaptation, 1e-4f);
+	float InvExposure = 1.0f / SafeEyeAdapt;
+
+	// 1. 外圈建筑感金属门框 + 顶部门童能量灯眉
+	float ClampedFrame = clamp(FrameWidth, 0.0f, 0.15f);
+	if (ClampedFrame > 0.0005f)
+	{
+		float OuterDist = min(min(MeshUV.x, 1.0f - MeshUV.x), min(MeshUV.y, 1.0f - MeshUV.y));
+		if (OuterDist < ClampedFrame)
+		{
+			float FrameT = saturate(OuterDist / ClampedFrame);
+			// 暗古铜/黑铁门框斜面高光过渡
+			float Bevel = smoothstep(0.15f, 0.85f, FrameT) * (1.0f - smoothstep(0.82f, 1.0f, FrameT) * 0.55f);
+			float3 DarkBronze = lerp(float3(0.018f, 0.016f, 0.015f), float3(0.085f, 0.064f, 0.042f), Bevel);
+
+			// 内侧嵌线泛起微弱金青色能量反光
+			float InnerTrim = smoothstep(0.76f, 1.0f, FrameT);
+			DarkBronze += (ArcColor * 0.35f + GlowColor * 0.25f) * InnerTrim;
+
+			// 顶部中央灯眉（对应门童门框顶部的青白色流光灯牌）
+			float TopBarMask = step(MeshUV.y, ClampedFrame)
+				* smoothstep(0.14f, 0.22f, MeshUV.x)
+				* smoothstep(0.86f, 0.78f, MeshUV.x)
+				* smoothstep(0.05f, 0.45f, FrameT)
+				* smoothstep(0.95f, 0.55f, FrameT);
+			float TopPulse = 0.88f + 0.12f * sin(Time * 3.2f + PortalFBM(float2(MeshUV.x * 6.0f, Time * 0.8f)) * 2.5f);
+			float3 TopSignGlow = lerp(GlowColor, float3(0.88f, 0.96f, 1.0f), 0.55f) * (2.2f * TopBarMask * TopPulse);
+
+			return (DarkBronze + TopSignGlow) * InvExposure;
+		}
+	}
+
+	// 将门框内侧区域重映射为标准 [0..1] 门洞空间
+	float InvInnerSpan = 1.0f / max(1.0f - 2.0f * ClampedFrame, 0.01f);
+	float2 InnerUV = saturate((MeshUV - ClampedFrame) * InvInnerSpan);
+
+	float EdgeDist = 0.0f;
+	float2 InwardDir = float2(0.0f, 1.0f);
+	EvalPortalRectMetrics(InnerUV, EdgeDist, InwardDir);
+
+	// 2. 边缘空间折叠折射偏移（门心 > RimWidth 区域严格 0 偏移，确保跨门射击准星绝对精准）
+	float SafeRim = max(RimWidth, 0.01f);
+	float RimMask = 1.0f - smoothstep(0.0f, SafeRim, EdgeDist);
+	float RimCurve = RimMask * RimMask;
+
+	float2 FlowCoord = InnerUV * 5.5f + float2(Time * 0.42f, -Time * 0.36f);
+	float FlowA = PortalFBM(FlowCoord) - 0.5f;
+	float FlowB = PortalFBM(FlowCoord * 1.7f + float2(4.2f, -3.1f) - Time * 0.55f) - 0.5f;
+	float2 TangentDir = float2(-InwardDir.y, InwardDir.x);
+
+	// 向内吸聚波纹 + 切向漩涡拉扯
+	float RippleWave = sin(EdgeDist * 95.0f - Time * 5.2f + FlowA * 6.0f);
+	float2 UVWarpOffset = (InwardDir * (RippleWave * 0.45f + FlowA * 0.65f) + TangentDir * (FlowB * 0.95f)) * (WarpStrength * RimCurve);
+
+	// 3. 视口屏幕空间到传送门 RenderTarget 的无畸变透视映射
+	float2 UVScale = (PortalParams.x > 0.01f && PortalParams.y > 0.01f) ? PortalParams.xy : float2(1.0f, 1.0f);
+	float ActiveAlpha = saturate(PortalParams.z);
+	float SceneBrightness = (PortalParams.w > 0.01f) ? PortalParams.w : 1.0f;
+
+	float2 BasePortalUV = float2(0.5f, 0.5f) + (ScreenUV - float2(0.5f, 0.5f)) * UVScale;
+	float2 SampleUV = clamp(BasePortalUV + UVWarpOffset, float2(0.002f, 0.002f), float2(0.998f, 0.998f));
+
+	float3 CapturedHDR = float3(0.0f, 0.0f, 0.0f);
+	if (ActiveAlpha > 0.001f)
+	{
+		CapturedHDR = max(PortalTex.SampleLevel(PortalTexSampler, SampleUV, 0.0f).rgb, float3(0.0f, 0.0f, 0.0f)) * SceneBrightness;
+	}
+
+	float3 DormantHDR = (ActiveAlpha < 0.999f)
+		? EvalPortalDormantVortex(InnerUV, Time, ArcColor, GlowColor)
+		: float3(0.0f, 0.0f, 0.0f);
+
+	float3 ThroughScene = lerp(DormantHDR, CapturedHDR, ActiveAlpha);
+
+	// 4. 门童标志性内缘空间折叠压暗 + 青蓝色同心涟漪隧道细线
+	float EdgeVignette = lerp(1.0f, 0.62f, smoothstep(SafeRim * 0.85f, 0.0f, EdgeDist));
+	ThroughScene *= EdgeVignette;
+
+	float ConcentricPhase = EdgeDist * 135.0f - Time * 4.6f + FlowA * 5.2f;
+	float ConcentricLines = pow(saturate(0.5f + 0.5f * sin(ConcentricPhase)), 5.0f);
+	float TunnelBand = smoothstep(SafeRim * 1.15f, SafeRim * 0.08f, EdgeDist) * smoothstep(0.0f, 0.012f, EdgeDist);
+	float3 CyanRipples = GlowColor * (ConcentricLines * TunnelBand * 0.85f);
+
+	// 贴边柔和次元青蓝底光晕
+	float SoftCyanHalo = exp(-EdgeDist / max(SafeRim * 0.36f, 0.005f));
+	float3 BaseHalo = GlowColor * (SoftCyanHalo * 0.72f);
+
+	// 5. 沿门框四边无接缝游走跳动的金黄色双层裂隙闪电弧（基于连续 2D 门洞坐标 + 环向旋流平流，彻底消除极角接缝）
+	float2 SwirlAdvect1 = TangentDir * (Time * 0.55f) - InwardDir * (Time * 0.28f);
+	float2 ArcDomain1 = InnerUV * 9.5f + SwirlAdvect1;
+	float Warp1 = PortalFBM(ArcDomain1 * 0.75f + float2(Time * 0.2f, -Time * 0.15f)) * 1.45f;
+	float ArcField1 = PortalRidgedArc(ArcDomain1 + float2(Warp1, -Warp1 * 0.75f));
+
+	float2 SwirlAdvect2 = -TangentDir * (Time * 0.82f) - InwardDir * (Time * 0.45f);
+	float2 ArcDomain2 = InnerUV * 17.5f + SwirlAdvect2;
+	float ArcField2 = PortalRidgedArc(ArcDomain2 + float2(FlowB * 1.8f, FlowA * 1.4f));
+
+	// 电弧严格约束在门框内缘带状区，局部起伏窜出细碎电舌
+	float ReachNoise = PortalFBM(InnerUV * 7.0f + TangentDir * (Time * 0.9f));
+	float ArcReach = SafeRim * (0.48f + 0.52f * ReachNoise);
+	float ArcEnvelope = smoothstep(ArcReach, 0.004f, EdgeDist);
+
+	float MainBolt = pow(saturate(ArcField1 * 1.22f), 4.5f) * ArcEnvelope;
+	float SubBolt = pow(saturate(ArcField2 * 1.18f), 6.0f) * smoothstep(ArcReach * 0.75f, 0.0f, EdgeDist);
+
+	// 紧贴门框交界处的高亮裂隙能量脊线
+	float RimCoreLine = exp(-EdgeDist / 0.0075f) * (0.75f + 0.55f * ArcField1);
+
+	float TotalGoldEnergy = MainBolt * 2.4f + SubBolt * 1.45f + RimCoreLine * 1.35f;
+	float HotCoreMask = saturate((TotalGoldEnergy - 1.15f) * 0.85f);
+	float3 HotWhiteGold = float3(1.0f, 0.97f, 0.86f);
+	float3 ElectricArcs = lerp(ArcColor, HotWhiteGold, HotCoreMask) * TotalGoldEnergy;
+
+	// 6. 合并对侧 HDR 画面与门框边缘特效，统一抵消主视口 EyeAdaptation 实现单次 ACES 色调映射
+	float3 FinalHDR = ThroughScene + BaseHalo + CyanRipples + ElectricArcs;
+	return FinalHDR * InvExposure;
+}

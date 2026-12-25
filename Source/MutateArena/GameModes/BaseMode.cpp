@@ -11,8 +11,8 @@
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/PlayerStates/TeamType.h"
+#include "MutateArena/PlayerControllers/BaseController.h"
 #include "MutateArena/System/EOSSubsystem.h"
-#include "MutateArena/UI/TextChat/TextChat.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "GameFramework/PlayerStart.h"
 #include "MutateArena/Characters/Data/CharacterAsset.h"
@@ -62,16 +62,39 @@ void ABaseMode::OnPostLogin(AController* NewPlayer)
 	UE_LOG(LogTemp, Warning, TEXT("OnPostLogin ------------------------------------------"));
 }
 
+void ABaseMode::BroadcastChatMessage(EMsgType MsgType, const ABasePlayerState* SubjectPlayerState, EChatChannel Channel, const FString& Msg)
+{
+	if (!SubjectPlayerState || !GetWorld()) return;
+
+	FChatMessage OutMessage;
+	OutMessage.MsgType = MsgType;
+	OutMessage.SenderTeam = SubjectPlayerState->Team;
+	OutMessage.Channel = Channel;
+	OutMessage.SenderName = SubjectPlayerState->GetPlayerName();
+	OutMessage.RawMsg = Msg;
+
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		ABaseController* TargetPC = Cast<ABaseController>(It->Get());
+		if (!TargetPC) continue;
+
+		if (Channel == EChatChannel::Team)
+		{
+			const ABasePlayerState* TargetPS = TargetPC->GetPlayerState<ABasePlayerState>();
+			if (!TargetPS || TargetPS->Team != SubjectPlayerState->Team) continue;
+		}
+
+		TargetPC->ClientReceiveMsg(OutMessage);
+	}
+}
+
 void ABaseMode::BroadcastPlayerJoinMsg(AController* NewPlayer)
 {
 	if (NewPlayer == nullptr) return;
 
-	if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-	if (BaseGameState == nullptr) return;
-
 	if (ABasePlayerState* BasePlayerState = Cast<ABasePlayerState>(NewPlayer->PlayerState))
 	{
-		BaseGameState->MulticastSendMsg(EMsgType::Join, BasePlayerState->Team, BasePlayerState->GetPlayerName(), FString(), EChatChannel::All);
+		BroadcastChatMessage(EMsgType::Join, BasePlayerState);
 	}
 }
 
@@ -91,11 +114,7 @@ void ABaseMode::Logout(AController* Exiting)
 	{
 		if (ABasePlayerState* BasePlayerState = Cast<ABasePlayerState>(Exiting->PlayerState))
 		{
-			if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-			if (BaseGameState)
-			{
-				BaseGameState->MulticastSendMsg(EMsgType::Left, BasePlayerState->Team, BasePlayerState->GetPlayerName(), FString(), EChatChannel::All);
-			}
+			BroadcastChatMessage(EMsgType::Left, BasePlayerState);
 		}
 	}
 

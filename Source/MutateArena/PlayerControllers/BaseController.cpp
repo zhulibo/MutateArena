@@ -4,6 +4,7 @@
 #include "CommonInputTypeEnum.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "HAL/PlatformTime.h"
 #include "Input/CommonUIInputTypes.h"
 #include "TimerManager.h"
 #include "Engine/GameInstance.h"
@@ -16,19 +17,21 @@
 #include "MutateArena/UI/HUD/Melee/MeleeContainer.h"
 #include "MutateArena/UI/HUD/TeamDeadMatch/TeamDeadMatchContainer.h"
 #include "MutateArena/Utils/LibraryCommon.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "MutateArena/Abilities/MAAbilitySystemComponent.h"
 #include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/Characters/Components/AutoHostComponent.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/Characters/Data/InputAsset.h"
 #include "MutateArena/Assets/Data/CommonAsset.h"
-#include "MutateArena/GameStates/BaseGameState.h"
+#include "MutateArena/GameModes/BaseMode.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/System/Storage/SaveGameSetting.h"
 #include "MutateArena/System/Storage/StorageSubsystem.h"
 #include "MutateArena/System/UISubsystem.h"
-#include "MutateArena/UI/TextChat/TextChat.h"
+#include "MutateArena/System/TextChat/TextChatSubsystem.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 
 #define LOCTEXT_NAMESPACE "ABaseController"
@@ -65,6 +68,10 @@ void ABaseController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
 		{
 			CommonInputSubsystem->OnInputMethodChangedNative.RemoveAll(this);
+		}
+		if (UTextChatSubsystem* TextChatSubsystem = ULocalPlayer::GetSubsystem<UTextChatSubsystem>(GetLocalPlayer()))
+		{
+			TextChatSubsystem->ResetContext(EChatContext::InGame);
 		}
 	}
 
@@ -263,6 +270,7 @@ void ABaseController::RadialMenuSelect(const FInputActionValue& Value)
 	}
 }
 
+// 呼出局内聊天输入（仅键鼠；有菜单或模态弹窗激活时拦截）
 void ABaseController::TextChat(const FInputActionValue& Value)
 {
 	if (UCommonInputSubsystem* CommonInputSubsystem = UCommonInputSubsystem::Get(GetLocalPlayer()))
@@ -282,9 +290,15 @@ void ABaseController::TextChat(const FInputActionValue& Value)
 				return;
 			}
 		}
+		if (UCommonActivatableWidgetStack* ModalStack = UISubsystem->GetLayerStack(TAG_UI_LAYER_MODAL))
+		{
+			if (ModalStack->GetActiveWidget() != nullptr)
+			{
+				return;
+			}
+		}
 
 		UISubsystem->ShowRadialMenu.Broadcast(false);
-		UISubsystem->ShowScoreboard.Broadcast(false);
 		UISubsystem->ShowTextChat.Broadcast();
 	}
 }
@@ -451,52 +465,47 @@ void ABaseController::HandleLeavingMap()
 	}
 }
 
-void ABaseController::ServerSendChatMsg_Implementation(EChatChannel Channel, const FString& Msg)
+// 同步刷新控制器活跃时间与角色 AFK 托管计时（兼容死亡/观战无 Pawn 状态）
+void ABaseController::NotifyPlayerActive()
 {
-	FString TrimmedMsg = Msg.TrimStartAndEnd();
-	if (TrimmedMsg.IsEmpty() || TrimmedMsg.Len() > 60) return;
-
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now < ServerChatMutedUntil) return;
-
-	RecentServerChatTimes.RemoveAll([Now](double Time) { return Now - Time > 5.0; });
-	if (!RecentServerChatTimes.IsEmpty() && (Now - RecentServerChatTimes.Last()) < 0.4) return;
-	if (RecentServerChatTimes.Num() >= 4)
+	if (UWorld* World = GetWorld())
 	{
-		ServerChatMutedUntil = Now + 3.0;
-		return;
+		LastActiveTime = World->GetTimeSeconds();
 	}
-	RecentServerChatTimes.Add(Now);
 
-	ABasePlayerState* SenderPS = GetPlayerState<ABasePlayerState>();
-	if (!SenderPS) return;
-
-	if (Channel == EChatChannel::Team && SenderPS->Team != ETeam::NoTeam)
+	if (ABaseCharacter* BaseChar = Cast<ABaseCharacter>(GetPawn()))
 	{
-		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		if (BaseChar->AutoHostComp)
 		{
-			if (ABaseController* TargetPC = Cast<ABaseController>(It->Get()))
-			{
-				if (ABasePlayerState* TargetPS = TargetPC->GetPlayerState<ABasePlayerState>())
-				{
-					if (TargetPS->Team == SenderPS->Team)
-					{
-						TargetPC->ClientReceiveMsg(EMsgType::Msg, SenderPS->Team, SenderPS->GetPlayerName(), TrimmedMsg, EChatChannel::Team);
-					}
-				}
-			}
-		}
-	}
-	else
-	{
-		if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-		if (BaseGameState)
-		{
-			BaseGameState->MulticastSendMsg(EMsgType::Msg, SenderPS->Team, SenderPS->GetPlayerName(), TrimmedMsg, EChatChannel::All);
+			BaseChar->AutoHostComp->UpdateActiveTime();
 		}
 	}
 }
 
+// 局内文字聊天服务端入口：校验长度、频控与队内权限后交由 ABaseMode 分发
+void ABaseController::ServerSendChatMsg_Implementation(EChatChannel Channel, const FString& Msg)
+{
+	const FString TrimmedMsg = Msg.TrimStartAndEnd();
+	if (TrimmedMsg.IsEmpty() || TrimmedMsg.Len() > ChatRules::MaxMsgLength) return;
+
+	if (ServerChatRateLimiter.CheckAndRecord(FPlatformTime::Seconds()) != EChatRateLimitResult::Allowed) return;
+
+	ABasePlayerState* SenderPS = GetPlayerState<ABasePlayerState>();
+	if (!SenderPS) return;
+
+	if (Channel == EChatChannel::Team && SenderPS->Team == ETeam::NoTeam)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("ServerSendChatMsg rejected: player '%s' attempted Team channel with NoTeam"), *SenderPS->GetPlayerName());
+		return;
+	}
+
+	if (ABaseMode* AuthMode = GetWorld()->GetAuthGameMode<ABaseMode>())
+	{
+		AuthMode->BroadcastChatMessage(EMsgType::Msg, SenderPS, Channel, TrimmedMsg);
+	}
+}
+
+// 局内无线电服务端入口：校验索引与冷却，有队发队内否则发全场
 void ABaseController::ServerSendRadioMsg_Implementation(int32 RadioIndex)
 {
 	UAssetSubsystem* AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>();
@@ -505,45 +514,27 @@ void ABaseController::ServerSendRadioMsg_Implementation(int32 RadioIndex)
 		return;
 	}
 
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now - LastServerRadioTime < 1.0) return;
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastServerRadioTime < ChatRules::MinRadioIntervalSeconds) return;
 	LastServerRadioTime = Now;
 
 	ABasePlayerState* SenderPS = GetPlayerState<ABasePlayerState>();
 	if (!SenderPS) return;
 
-	const FString RadioIndexStr = FString::FromInt(RadioIndex);
-	if (SenderPS->Team != ETeam::NoTeam)
+	const EChatChannel Channel = (SenderPS->Team != ETeam::NoTeam) ? EChatChannel::Team : EChatChannel::All;
+
+	if (ABaseMode* AuthMode = GetWorld()->GetAuthGameMode<ABaseMode>())
 	{
-		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-		{
-			if (ABaseController* TargetPC = Cast<ABaseController>(It->Get()))
-			{
-				if (ABasePlayerState* TargetPS = TargetPC->GetPlayerState<ABasePlayerState>())
-				{
-					if (TargetPS->Team == SenderPS->Team)
-					{
-						TargetPC->ClientReceiveMsg(EMsgType::Radio, SenderPS->Team, SenderPS->GetPlayerName(), RadioIndexStr, EChatChannel::Team);
-					}
-				}
-			}
-		}
-	}
-	else
-	{
-		if (BaseGameState == nullptr) BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-		if (BaseGameState)
-		{
-			BaseGameState->MulticastSendMsg(EMsgType::Radio, SenderPS->Team, SenderPS->GetPlayerName(), RadioIndexStr, EChatChannel::All);
-		}
+		AuthMode->BroadcastChatMessage(EMsgType::Radio, SenderPS, Channel, FString::FromInt(RadioIndex));
 	}
 }
 
-void ABaseController::ClientReceiveMsg_Implementation(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel)
+// 局内消息统一客户端接收口
+void ABaseController::ClientReceiveMsg_Implementation(const FChatMessage& Message)
 {
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetLocalPlayer()))
+	if (UTextChatSubsystem* TextChatSubsystem = ULocalPlayer::GetSubsystem<UTextChatSubsystem>(GetLocalPlayer()))
 	{
-		UISubsystem->OnReceiveMsg.Broadcast(MsgType, Team, PlayerName, Msg, Channel);
+		TextChatSubsystem->PushMessage(EChatContext::InGame, Message);
 	}
 }
 

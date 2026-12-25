@@ -4,7 +4,6 @@
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/UI/GameLayout.h"
-#include "MutateArena/UI/HUD/Scoreboard/Scoreboard.h"
 
 UMutationContainer::UMutationContainer()
 {
@@ -14,8 +13,6 @@ UMutationContainer::UMutationContainer()
 void UMutationContainer::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-
-	Scoreboard->SetVisibility(ESlateVisibility::Collapsed);
 
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 	{

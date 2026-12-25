@@ -71,8 +71,8 @@ FString ULibraryCommon::ObfuscateName(const FString& Name, const UObject* Contex
 	if (!GameInstance) return Name;
 
 	UStorageSubsystem* StorageSubsystem = GameInstance->GetSubsystem<UStorageSubsystem>();
-	// 已开启混淆
-	if (!StorageSubsystem || !StorageSubsystem->CacheSetting || !StorageSubsystem->CacheSetting->bObfuscateName)
+	// 已开启主播模式
+	if (!StorageSubsystem || !StorageSubsystem->CacheSetting || !StorageSubsystem->CacheSetting->bStreamerMode)
 	{
 		return Name;
 	}
@@ -119,7 +119,7 @@ FString ULibraryCommon::ObfuscateServerName(const FString& Msg, const UObject* C
 	{
 		if (UStorageSubsystem* StorageSubsystem = Context->GetWorld()->GetGameInstance()->GetSubsystem<UStorageSubsystem>())
 		{
-			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateName)
+			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bStreamerMode)
 			{
 				return ObfuscateText(Msg);
 			}
@@ -135,7 +135,7 @@ FString ULibraryCommon::ObfuscateTextChat(const FString& Msg, const UObject* Con
 	{
 		if (UStorageSubsystem* StorageSubsystem = Context->GetWorld()->GetGameInstance()->GetSubsystem<UStorageSubsystem>())
 		{
-			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bObfuscateTextChat)
+			if (StorageSubsystem->CacheSetting && StorageSubsystem->CacheSetting->bStreamerMode)
 			{
 				return ObfuscateText(Msg);
 			}

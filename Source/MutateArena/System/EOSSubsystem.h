@@ -158,7 +158,6 @@ public:
 	ETeam GetMemberTeam(TSharedPtr<const FLobbyMember> Member);
 	bool GetMemberReady(TSharedPtr<const FLobbyMember> Member);
 	FString GetMemberName(TSharedPtr<const FLobbyMember> Member);
-	FString GetMemberMsg(TSharedPtr<const FLobbyMember> Member);
 
 	bool IsLobbyHost(TSharedPtr<const FLobbyMember> Member = nullptr);
 	TSharedPtr<const FLobbyMember> GetLobbyHost();

@@ -1,18 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ModularGameState.h"
+#include "GameFramework/GameState.h"
 #include "BaseGameState.generated.h"
 
 class AEquipment;
 class AEnvironmentManager;
 class ABasePlayerState;
 enum class ETeam : uint8;
-enum class EMsgType : uint8;
-enum class EChatChannel : uint8;
+enum class EScoreboardMode : uint8;
 
 UCLASS()
-class MUTATEARENA_API ABaseGameState : public AModularGameState
+class MUTATEARENA_API ABaseGameState : public AGameState
 {
 	GENERATED_BODY()
 
@@ -39,14 +38,16 @@ public:
 	virtual void RemoveFromPlayerStates(ABasePlayerState* BasePlayerState, ETeam Team);
 	void ClearAllTeamStates();
 
+	// 计分板多态接口：由具体玩法 GameState 覆写视图模式与排序规则
+	virtual EScoreboardMode GetScoreboardMode() const;
+	virtual void SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const;
+	static void SortTeamMatchPlayers(TArray<ABasePlayerState*>& Players);
+
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastAddKillLog(ABasePlayerState* AttackerState, const FText& CauserName, ABasePlayerState* DamagedState);
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastMeleeLog(const FText& AttackerName, const FText& CauserName, const FText& DamagedName);
-
-	UFUNCTION(NetMulticast, Reliable)
-	void MulticastSendMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel);
 	
 	void AddEquipment(AEquipment* InEquipment);
 	void RemoveEquipment(AEquipment* InEquipment);

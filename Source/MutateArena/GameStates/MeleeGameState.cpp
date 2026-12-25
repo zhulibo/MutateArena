@@ -6,6 +6,7 @@
 #include "MutateArena/PlayerControllers/MeleeController.h"
 #include "Net/UnrealNetwork.h"
 #include "MutateArena/PlayerStates/TeamType.h"
+#include "MutateArena/UI/HUD/Scoreboard/ScoreboardTypes.h"
 
 AMeleeGameState::AMeleeGameState()
 {
@@ -47,7 +48,12 @@ void AMeleeGameState::WatchGameState()
 	}
 }
 
-float AMeleeGameState::GetTeamScore(ETeam Team)
+EScoreboardMode AMeleeGameState::GetScoreboardMode() const
+{
+	return EScoreboardMode::TeamMatch;
+}
+
+float AMeleeGameState::GetTeamScore(ETeam Team) const
 {
 	switch (Team)
 	{
@@ -58,6 +64,11 @@ float AMeleeGameState::GetTeamScore(ETeam Team)
 	default:
 		return 0;
 	}
+}
+
+void AMeleeGameState::SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const
+{
+	SortTeamMatchPlayers(Players);
 }
 
 void AMeleeGameState::AddTeamScore(ETeam Team)

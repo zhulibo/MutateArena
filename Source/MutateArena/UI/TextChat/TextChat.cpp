@@ -1,186 +1,275 @@
 #include "TextChat.h"
 
-#include "ChatInputCapture.h"
 #include "CommonHierarchicalScrollBox.h"
 #include "CommonTextBlock.h"
+#include "Framework/Application/SlateApplication.h"
 #include "TimerManager.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBoxSlot.h"
-#include "Engine/GameInstance.h"
-#include "HAL/PlatformTime.h"
+#include "Engine/LocalPlayer.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "MutateArena/MutateArena.h"
-#include "MutateArena/Assets/Data/CommonAsset.h"
-#include "MutateArena/Characters/BaseCharacter.h"
-#include "MutateArena/Characters/Components/AutoHostComponent.h"
-#include "MutateArena/PlayerControllers/BaseController.h"
-#include "MutateArena/PlayerStates/BasePlayerState.h"
-#include "MutateArena/PlayerStates/TeamType.h"
-#include "MutateArena/System/AssetSubsystem.h"
-#include "MutateArena/System/EOSSubsystem.h"
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/System/UISubsystem.h"
-#include "MutateArena/UI/TextChat/MsgLineButton.h"
-#include "MutateArena/Utils/LibraryCommon.h"
+#include "MutateArena/System/TextChat/TextChatSubsystem.h"
+#include "MutateArena/UI/TextChat/ChatInputModal.h"
+#include "MutateArena/UI/TextChat/MsgLine.h"
 #include "MutateArena/Utils/LibraryNotify.h"
-#include "Widgets/CommonActivatableWidgetContainer.h"
 
 #define LOCTEXT_NAMESPACE "UTextChat"
 
 namespace
 {
-	constexpr int32 MaxMsgLength = 60;
-	constexpr int32 MaxMsgCount = 50;
-	constexpr double MinSendIntervalSeconds = 0.4;
-	constexpr double SpamWindowSeconds = 5.0;
-	constexpr int32 MaxMsgsPerWindow = 4;
-	constexpr double SpamMuteDurationSeconds = 3.0;
-	constexpr float FadeOutDelaySeconds = 10.f;
-	constexpr float FadeOutDurationSeconds = 0.5f;
-	constexpr float FadeOutTickInterval = 0.05f;
-	int32 GLobbyMsgSeq = 0;
+	constexpr float FadeOutDelaySeconds = 10.f;    // 新消息停留多久后开始淡出
+	constexpr float FadeOutDurationSeconds = 0.5f; // 淡出过渡总时长
+	constexpr float FadeOutTickInterval = 0.05f;   // 淡出透明度步进间隔
+}
+
+void UTextChat::SetChatContext(EChatContext InContext)
+{
+	checkf(!IsConstructed(), TEXT("UTextChat::SetChatContext must be called before NativeConstruct"));
+	ChatContext = InContext;
+	bHasExplicitContext = true;
+}
+
+UWidget* UTextChat::GetInputFocusTarget() const
+{
+	return MsgEditableTextBox;
 }
 
 void UTextChat::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
-	EOSSubsystem = GetGameInstance()->GetSubsystem<UEOSSubsystem>();
-
+	// 子控件委托只绑定一次；外部子系统委托在 NativeConstruct/NativeDestruct 中配对，兼容 CommonUI 控件池复用
 	MsgEditableTextBox->OnTextChanged.AddUniqueDynamic(this, &ThisClass::OnMsgTextChanged);
 	MsgEditableTextBox->OnTextCommitted.AddUniqueDynamic(this, &ThisClass::OnMsgCommitted);
+}
 
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+void UTextChat::NativeConstruct()
+{
+	Super::NativeConstruct();
+
+	if (IsDesignTime())
 	{
-		UISubsystem->ShowTextChat.AddUObject(this, &ThisClass::ShowTextChat);
-		UISubsystem->OnReceiveMsg.AddUObject(this, &ThisClass::ShowMsg);
-		UISubsystem->OnObfuscateSettingChanged.AddUObject(this, &ThisClass::RefreshAllMsgLines);
+		return;
 	}
 
-	if (!IsInGameChat())
-	{
-		ChannelText->SetVisibility(ESlateVisibility::Collapsed);
-	}
-	UpdateChannelDisplay();
+	checkf(bHasExplicitContext, TEXT("UTextChat::SetChatContext must be called before NativeConstruct"));
+
+	ApplyContextVisualState();
+	BindExternalDelegates();
+	RebuildFromHistory();
 }
 
 void UTextChat::NativeDestruct()
 {
+	CloseTextChatInput();
 	ClearFadeTimers();
-
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
-	{
-		UISubsystem->ShowTextChat.RemoveAll(this);
-		UISubsystem->OnReceiveMsg.RemoveAll(this);
-		UISubsystem->OnObfuscateSettingChanged.RemoveAll(this);
-	}
+	UnbindExternalDelegates();
 
 	Super::NativeDestruct();
 }
 
-bool UTextChat::IsInGameChat()
+void UTextChat::ApplyContextVisualState()
 {
-	if (BaseController == nullptr)
+	if (ChatContext == EChatContext::InGame)
 	{
-		BaseController = Cast<ABaseController>(GetOwningPlayer());
+		// 局内非输入态：隐藏输入区与滚动条，消息列表设为 HitTestInvisible 且全透明等待新消息
+		bIsChatInputOpen = false;
+		CurrentFadeAlpha = 0.f;
+		MsgEditableTextBox->SetVisibility(ESlateVisibility::Hidden);
+		ChannelText->SetVisibility(ESlateVisibility::Hidden);
+		MsgContainer->SetScrollBarVisibility(ESlateVisibility::Hidden);
+		MsgContainer->SetVisibility(ESlateVisibility::HitTestInvisible);
+		MsgContainer->SetRenderOpacity(0.f);
 	}
-	return BaseController != nullptr;
+	else
+	{
+		// 大厅态：消息列表与输入框常显，不显示局内频道标签
+		ClearFadeTimers();
+		bIsChatInputOpen = false;
+		CurrentFadeAlpha = 1.f;
+		CurrentChannel = EChatChannel::All;
+		ChannelText->SetVisibility(ESlateVisibility::Collapsed);
+		MsgEditableTextBox->SetVisibility(ESlateVisibility::Visible);
+		MsgContainer->SetScrollBarVisibility(ESlateVisibility::Visible);
+		MsgContainer->SetVisibility(ESlateVisibility::Visible);
+		MsgContainer->SetRenderOpacity(1.f);
+	}
+
+	UpdateChannelDisplay();
 }
 
-ETeam UTextChat::GetLocalTeam()
+void UTextChat::BindExternalDelegates()
 {
-	if (IsInGameChat())
+	UnbindExternalDelegates();
+
+	if (UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem())
 	{
-		if (BasePlayerState == nullptr)
-		{
-			BasePlayerState = Cast<ABasePlayerState>(GetOwningPlayerState());
-		}
-		return BasePlayerState ? BasePlayerState->Team : ETeam::NoTeam;
+		TextChatSubsystem->OnMessageAdded.AddUObject(this, &ThisClass::OnChatMessageAdded);
+		TextChatSubsystem->OnChatCleared.AddUObject(this, &ThisClass::OnChatCleared);
+		TextChatSubsystem->OnRefreshRequested.AddUObject(this, &ThisClass::OnChatRefreshRequested);
 	}
 
-	if (EOSSubsystem)
+	// 只有局内聊天响应 Enter 快捷键呼出事件
+	if (ChatContext == EChatContext::InGame)
 	{
-		return EOSSubsystem->GetMemberTeam(EOSSubsystem->GetLocalMember());
-	}
-
-	return ETeam::NoTeam;
-}
-
-FString UTextChat::GetLocalPlayerName()
-{
-	if (IsInGameChat())
-	{
-		if (BasePlayerState == nullptr)
+		if (UUISubsystem* UISubsystem = GetUISubsystem())
 		{
-			BasePlayerState = Cast<ABasePlayerState>(GetOwningPlayerState());
-		}
-		return BasePlayerState ? BasePlayerState->GetPlayerName() : FString();
-	}
-
-	return EOSSubsystem ? EOSSubsystem->GetPlayerName() : FString();
-}
-
-void UTextChat::ShowTextChat()
-{
-	if (!IsInGameChat()) return;
-
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
-	{
-		if (UCommonActivatableWidgetStack* MenuStack = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU))
-		{
-			MenuStack->AddWidget<UChatInputCapture>(
-				UChatInputCapture::StaticClass(),
-				[this](UChatInputCapture& Capture)
-				{
-					Capture.InitCapture(this);
-				}
-			);
+			UISubsystem->ShowTextChat.AddUObject(this, &ThisClass::OpenTextChatInput);
 		}
 	}
 }
 
-void UTextChat::InitInGameChat()
+void UTextChat::UnbindExternalDelegates()
 {
-	MsgEditableTextBox->SetVisibility(ESlateVisibility::Hidden);
-	ChannelText->SetVisibility(ESlateVisibility::Hidden);
-	MsgContainer->SetScrollBarVisibility(ESlateVisibility::Hidden);
-	MsgContainer->SetRenderOpacity(0.f);
-}
-
-void UTextChat::NotifyPlayerActive()
-{
-	if (ABaseCharacter* BaseChar = Cast<ABaseCharacter>(GetOwningPlayerPawn()))
+	if (UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem())
 	{
-		if (BaseChar->AutoHostComp)
-		{
-			BaseChar->AutoHostComp->UpdateActiveTime();
-		}
+		TextChatSubsystem->OnMessageAdded.RemoveAll(this);
+		TextChatSubsystem->OnChatCleared.RemoveAll(this);
+		TextChatSubsystem->OnRefreshRequested.RemoveAll(this);
+	}
+
+	if (UUISubsystem* UISubsystem = GetUISubsystem())
+	{
+		UISubsystem->ShowTextChat.RemoveAll(this);
 	}
 }
 
-void UTextChat::OpenTextChatInput(UChatInputCapture* InCapture)
+void UTextChat::RebuildFromHistory()
 {
-	ActiveInputCapture = InCapture;
-	NotifyPlayerActive();
+	ClearFadeTimers();
+	MsgContainer->ClearChildren();
+
+	UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem();
+	if (!TextChatSubsystem)
+	{
+		return;
+	}
+
+	// 回填子系统历史（不触发淡出与滚动），覆盖控件创建前到达的消息及重返大厅恢复
+	const TArray<FChatMessage>& History = TextChatSubsystem->GetHistory(ChatContext);
+	for (const FChatMessage& Message : History)
+	{
+		AppendMsgLine(Message, false);
+	}
+
+	if (ChatContext == EChatContext::Lobby && !History.IsEmpty())
+	{
+		ScheduleScrollToEnd();
+	}
+}
+
+UTextChatSubsystem* UTextChat::GetTextChatSubsystem() const
+{
+	return ULocalPlayer::GetSubsystem<UTextChatSubsystem>(GetOwningLocalPlayer());
+}
+
+UUISubsystem* UTextChat::GetUISubsystem() const
+{
+	return ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
+}
+
+void UTextChat::OnChatMessageAdded(EChatContext InContext, const FChatMessage& Message)
+{
+	if (InContext != ChatContext)
+	{
+		return;
+	}
+
+	AppendMsgLine(Message, true);
+}
+
+void UTextChat::OnChatCleared(EChatContext InContext)
+{
+	if (InContext != ChatContext)
+	{
+		return;
+	}
+
+	ClearFadeTimers();
+	MsgContainer->ClearChildren();
+	MsgEditableTextBox->SetText(FText::GetEmpty());
+	CurrentChannel = EChatChannel::All;
+	UpdateChannelDisplay();
+
+	if (ChatContext == EChatContext::InGame && !bIsChatInputOpen)
+	{
+		CurrentFadeAlpha = 0.f;
+		MsgContainer->SetRenderOpacity(0.f);
+	}
+}
+
+void UTextChat::OnChatRefreshRequested(EChatContext InContext)
+{
+	if (InContext != ChatContext)
+	{
+		return;
+	}
+
+	RefreshAllMsgLines();
+}
+
+void UTextChat::OpenTextChatInput()
+{
+	if (ChatContext != EChatContext::InGame || bIsChatInputOpen)
+	{
+		return;
+	}
+
+	UUISubsystem* UISubsystem = GetUISubsystem();
+	check(UISubsystem);
+
+	UCommonActivatableWidgetStack* MenuStack = UISubsystem->GetLayerStack(TAG_UI_LAYER_MENU);
+	check(MenuStack);
+
+	// 必须先显示输入框再压入 UChatInputModal，确保 CommonUI 激活时输入框已可聚焦
+	bIsChatInputOpen = true;
 
 	ClearFadeTimers();
 	CurrentFadeAlpha = 1.f;
+	MsgContainer->SetVisibility(ESlateVisibility::Visible);
 	MsgContainer->SetRenderOpacity(1.f);
 
 	MsgEditableTextBox->SetVisibility(ESlateVisibility::Visible);
 	ChannelText->SetVisibility(ESlateVisibility::Visible);
 	MsgContainer->SetScrollBarVisibility(ESlateVisibility::Visible);
 	UpdateChannelDisplay();
+
+	// 压入输入代理到 MenuStack，由 CommonUI 接管输入模式、光标与聚焦
+	ActiveInputModal = MenuStack->AddWidget<UChatInputModal>(UChatInputModal::StaticClass(), [this](UChatInputModal& Modal)
+	{
+		Modal.BindTextChat(this);
+	});
+	check(ActiveInputModal.IsValid());
 }
 
 void UTextChat::CloseTextChatInput()
 {
-	ActiveInputCapture.Reset();
+	// 统一经由 UChatInputModal 出栈 -> NativeOnDeactivated -> HandleInputSessionClosed 收尾
+	if (ActiveInputModal.IsValid())
+	{
+		ActiveInputModal->CloseSession();
+	}
+}
+
+void UTextChat::HandleInputSessionClosed()
+{
+	if (!bIsChatInputOpen)
+	{
+		return;
+	}
+
+	ActiveInputModal.Reset();
+	bIsChatInputOpen = false;
 
 	MsgEditableTextBox->SetVisibility(ESlateVisibility::Hidden);
 	ChannelText->SetVisibility(ESlateVisibility::Hidden);
 	MsgContainer->SetScrollBarVisibility(ESlateVisibility::Hidden);
+	MsgContainer->SetVisibility(ESlateVisibility::HitTestInvisible);
 
-	if (IsInGameChat() && MsgContainer->GetChildrenCount() > 0)
+	if (ChatContext == EChatContext::InGame && MsgContainer->GetChildrenCount() > 0)
 	{
 		ScheduleFadeOut();
 	}
@@ -188,13 +277,18 @@ void UTextChat::CloseTextChatInput()
 
 void UTextChat::ToggleChatChannel()
 {
+	if (ChatContext != EChatContext::InGame)
+	{
+		return;
+	}
+
 	CurrentChannel = (CurrentChannel == EChatChannel::All) ? EChatChannel::Team : EChatChannel::All;
 	UpdateChannelDisplay();
 }
 
 void UTextChat::UpdateChannelDisplay()
 {
-	if (IsInGameChat())
+	if (ChatContext == EChatContext::InGame)
 	{
 		MsgEditableTextBox->SetHintText(LOCTEXT("ChatHint", "Tab to switch channel"));
 	}
@@ -212,24 +306,26 @@ void UTextChat::FocusEditableTextBoxNextTick()
 
 	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
-		if (ActiveInputCapture.IsValid() && MsgEditableTextBox)
+		if ((ChatContext == EChatContext::Lobby || bIsChatInputOpen) && MsgEditableTextBox)
 		{
 			MsgEditableTextBox->SetFocus();
 		}
 	}));
 }
 
-void UTextChat::ResetChat()
+void UTextChat::ScheduleScrollToEnd()
 {
-	ClearFadeTimers();
-	MsgContainer->ClearChildren();
-	MsgEditableTextBox->SetText(FText::GetEmpty());
-	CurrentChannel = EChatChannel::All;
-	if (!IsInGameChat())
+	if (!GetWorld()) return;
+
+	// 延后一帧等待 Slate 完成新行布局计算后再滚动到底部
+	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
-		ChannelText->SetVisibility(ESlateVisibility::Collapsed);
-	}
-	UpdateChannelDisplay();
+		if (MsgContainer)
+		{
+			MsgContainer->ForceLayoutPrepass();
+			MsgContainer->ScrollToEnd();
+		}
+	}));
 }
 
 void UTextChat::OnMsgTextChanged(const FText& Text)
@@ -237,13 +333,13 @@ void UTextChat::OnMsgTextChanged(const FText& Text)
 	if (bIsClampingText) return;
 
 	const FString Str = Text.ToString();
-	if (Str.Len() > MaxMsgLength)
+	if (Str.Len() > ChatRules::MaxMsgLength)
 	{
 		bIsClampingText = true;
-		MsgEditableTextBox->SetText(FText::FromString(Str.Left(MaxMsgLength)));
+		MsgEditableTextBox->SetText(FText::FromString(Str.Left(ChatRules::MaxMsgLength)));
 		bIsClampingText = false;
 
-		NOTIFY(this, Colors::Yellow, FText::Format(LOCTEXT("WordsLimit", "Words limit {0}/60"), FText::AsNumber(Str.Len())));
+		NOTIFY(this, Colors::Yellow, FText::Format(LOCTEXT("WordsLimit", "Words limit {0}/{1}"), FText::AsNumber(Str.Len()), FText::AsNumber(ChatRules::MaxMsgLength)));
 	}
 }
 
@@ -254,291 +350,110 @@ void UTextChat::OnMsgCommitted(const FText& Text, ETextCommit::Type CommitMethod
 		return;
 	}
 
-	const bool bShouldClose = SendMsg();
+	UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem();
+	check(TextChatSubsystem);
 
-	if (IsInGameChat() && ActiveInputCapture.IsValid())
-	{
-		if (bShouldClose)
-		{
-			ActiveInputCapture->DeactivateWidget();
-		}
-		else
-		{
-			// 触发冷却等原因未发出时保持输入框开启，避免玩家丢失输入内容
-			FocusEditableTextBoxNextTick();
-		}
-	}
-}
+	const EChatSendResult Result = TextChatSubsystem->SendMessage(ChatContext, CurrentChannel, MsgEditableTextBox->GetText().ToString());
 
-bool UTextChat::SendMsg()
-{
-	FString Msg = MsgEditableTextBox->GetText().ToString().TrimStartAndEnd();
-	if (Msg.IsEmpty())
+	bool bShouldClose = false;
+	switch (Result)
 	{
+	case EChatSendResult::Sent:
+	case EChatSendResult::Empty:
 		MsgEditableTextBox->SetText(FText::GetEmpty());
-		return true;
-	}
-
-	const double Now = FPlatformTime::Seconds();
-	if (Now < SendMutedUntil)
-	{
-		NOTIFY(this, Colors::Yellow, LOCTEXT("ChatMutedCooldown", "Sending too fast, please wait"));
-		return false;
-	}
-
-	RecentSendTimestamps.RemoveAll([Now](double Time) { return Now - Time > SpamWindowSeconds; });
-
-	if (!RecentSendTimestamps.IsEmpty() && (Now - RecentSendTimestamps.Last()) < MinSendIntervalSeconds)
-	{
+		bShouldClose = true;
+		break;
+	case EChatSendResult::TooFast:
 		NOTIFY(this, Colors::Yellow, LOCTEXT("SendTooFast", "Sending too fast"));
-		return false;
-	}
-
-	if (RecentSendTimestamps.Num() >= MaxMsgsPerWindow)
-	{
-		SendMutedUntil = Now + SpamMuteDurationSeconds;
+		break;
+	case EChatSendResult::MutedCooldown:
 		NOTIFY(this, Colors::Yellow, LOCTEXT("ChatMutedCooldown", "Sending too fast, please wait"));
-		return false;
+		break;
+	case EChatSendResult::NoTeamForTeamChannel:
+		NOTIFY(this, Colors::Yellow, LOCTEXT("NoTeamForTeamChat", "Join a team before using team chat"));
+		break;
+	case EChatSendResult::TransportUnavailable:
+		NOTIFY(this, Colors::Red, LOCTEXT("ChatUnavailable", "Chat service unavailable"));
+		break;
 	}
 
-	// 游戏内聊天
-	if (IsInGameChat())
+	if (bShouldClose)
 	{
-		RecentSendTimestamps.Add(Now);
-		NotifyPlayerActive();
-		BaseController->ServerSendChatMsg(CurrentChannel, Msg);
-		MsgEditableTextBox->SetText(FText::GetEmpty());
-		return true;
-	}
-
-	// 菜单大厅聊天
-	if (EOSSubsystem == nullptr) return false;
-
-	RecentSendTimestamps.Add(Now);
-	// 自增序号前缀解决连续发送相同消息时不触发 OnLobbyMemberAttrChanged 的问题
-	const FString WireMsg = FString::Printf(TEXT("%d:%s"), ++GLobbyMsgSeq, *Msg);
-	EOSSubsystem->ModifyLobbyMemberAttr(TMap<UE::Online::FSchemaAttributeId, UE::Online::FSchemaVariant>{
-		{ LobbyAttrs::MemberMsg, WireMsg }
-	});
-
-	MsgEditableTextBox->SetText(FText::GetEmpty());
-	return true;
-}
-
-void UTextChat::ShowMsg(const EMsgType MsgType, const ETeam Team, const FString& PlayerName, const FString& Msg, const EChatChannel Channel)
-{
-	if (!GetWorld() || GetWorld()->bIsTearingDown) return;
-
-	if (MsgType == EMsgType::Msg || MsgType == EMsgType::Radio)
-	{
-		if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
+		if (ChatContext == EChatContext::InGame && bIsChatInputOpen)
 		{
-			if (UISubsystem->MutedChatPlayers.Contains(PlayerName))
-			{
-				return;
-			}
-		}
-	}
-
-	UMsgLineButton* MsgLineButton = nullptr;
-	if (MsgContainer->GetChildrenCount() >= MaxMsgCount)
-	{
-		MsgLineButton = Cast<UMsgLineButton>(MsgContainer->GetChildAt(0));
-		if (MsgLineButton)
-		{
-			MsgContainer->RemoveChildAt(0);
-			if (UScrollBoxSlot* ReusedSlot = Cast<UScrollBoxSlot>(MsgContainer->AddChild(MsgLineButton)))
-			{
-				ReusedSlot->SetPadding(FMargin(5, 5, 5, 5));
-			}
+			CloseTextChatInput();
 		}
 	}
 	else
 	{
-		MsgLineButton = CreateWidget<UMsgLineButton>(this, MsgLineButtonClass);
-		if (MsgLineButton)
-		{
-			MsgLineButton->SetIsFocusable(false);
-			MsgLineButton->OnClicked().AddUObject(this, &ThisClass::OnMsgLineClicked, MsgLineButton);
-			if (UScrollBoxSlot* NewSlot = Cast<UScrollBoxSlot>(MsgContainer->AddChild(MsgLineButton)))
-			{
-				NewSlot->SetPadding(FMargin(5, 5, 5, 5));
-			}
-		}
+		// 发送被拦截时保留已输入文本并重新聚焦，方便玩家重试
+		FocusEditableTextBoxNextTick();
+	}
+}
+
+void UTextChat::AppendMsgLine(const FChatMessage& Message, bool bTriggerEffects)
+{
+	if (!GetWorld() || GetWorld()->bIsTearingDown) return;
+
+	check(MsgLineClass);
+
+	// 达到上限时复用最旧行移至末尾，避免反复 CreateWidget
+	UMsgLine* MsgLine = nullptr;
+	if (MsgContainer->GetChildrenCount() >= ChatRules::MaxHistoryCount)
+	{
+		MsgLine = CastChecked<UMsgLine>(MsgContainer->GetChildAt(0));
+		MsgContainer->RemoveChildAt(0);
+	}
+	else
+	{
+		MsgLine = CreateWidget<UMsgLine>(this, MsgLineClass);
+		check(MsgLine);
+		MsgLine->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 
-	if (MsgLineButton == nullptr) return;
+	UScrollBoxSlot* LineSlot = CastChecked<UScrollBoxSlot>(MsgContainer->AddChild(MsgLine));
+	LineSlot->SetPadding(FMargin(5.f));
 
-	MsgLineButton->MsgType = MsgType;
-	MsgLineButton->SenderTeam = Team;
-	MsgLineButton->Channel = Channel;
-	MsgLineButton->RawPlayerName = PlayerName;
-	MsgLineButton->RawMsg = Msg;
-	MsgLineButton->MsgTime->SetText(FText::FromString(ULibraryCommon::GetNowFormatTime()));
+	UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem();
+	const ETeam LocalTeam = TextChatSubsystem ? TextChatSubsystem->GetLocalTeam(ChatContext) : ETeam::NoTeam;
+	MsgLine->SetMessage(Message, LocalTeam);
 
-	ApplyMsgLineContent(MsgLineButton);
+	if (!bTriggerEffects)
+	{
+		return;
+	}
 
-	// 局内收到新消息时恢复显示并重置自动淡出
-	if (IsInGameChat())
+	// 局内收到新消息时恢复显示并重置自动淡出计时
+	if (ChatContext == EChatContext::InGame)
 	{
 		ClearFadeTimers();
 		CurrentFadeAlpha = 1.f;
 		MsgContainer->SetRenderOpacity(1.f);
-		if (!ActiveInputCapture.IsValid())
+		if (!bIsChatInputOpen)
 		{
 			ScheduleFadeOut();
 		}
 	}
 
-	// 未查看历史聊天时，下一帧布局完成后滑到底部
-	if (!MsgContainerHoverButton->IsHovered() && !MsgContainer->HasFocusedDescendants())
+	// 仅在光标处于可交互的消息列表区域（或有后代聚焦）时视为正在翻阅历史，否则自动滚到底部
+	const bool bCanHoverHistory = (ChatContext == EChatContext::Lobby || bIsChatInputOpen);
+	const bool bIsCursorOverHistory = bCanHoverHistory
+		&& FSlateApplication::IsInitialized()
+		&& MsgContainer->GetCachedGeometry().IsUnderLocation(FSlateApplication::Get().GetCursorPos());
+	if (!bIsCursorOverHistory && !MsgContainer->HasFocusedDescendants())
 	{
-		GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
-		{
-			if (MsgContainer)
-			{
-				MsgContainer->ForceLayoutPrepass();
-				MsgContainer->ScrollToEnd();
-			}
-		}));
-	}
-}
-
-void UTextChat::ApplyMsgLineContent(UMsgLineButton* MsgLineButton)
-{
-	if (!MsgLineButton) return;
-
-	const ETeam LocalTeam = GetLocalTeam();
-	const ETeam Team = MsgLineButton->SenderTeam;
-
-	FLinearColor HeaderColor = Colors::White;
-	if (LocalTeam != ETeam::NoTeam && Team != ETeam::NoTeam)
-	{
-		HeaderColor = (LocalTeam == Team) ? Colors::Blue : Colors::Red;
-	}
-
-	FText DisplayName = FText::FromString(ULibraryCommon::ObfuscateName(MsgLineButton->RawPlayerName, this));
-	if (MsgLineButton->MsgType == EMsgType::Msg && MsgLineButton->Channel == EChatChannel::Team)
-	{
-		DisplayName = FText::Format(LOCTEXT("TeamPrefix", "[Team] {0}"), DisplayName);
-	}
-
-	MsgLineButton->PlayerName->SetText(DisplayName);
-	MsgLineButton->PlayerName->SetColorAndOpacity(HeaderColor);
-	MsgLineButton->MsgTime->SetColorAndOpacity(HeaderColor);
-
-	switch (MsgLineButton->MsgType)
-	{
-	case EMsgType::Msg:
-		MsgLineButton->Msg->SetText(FText::FromString(ULibraryCommon::ObfuscateTextChat(MsgLineButton->RawMsg, this)));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::White);
-		break;
-	case EMsgType::Radio:
-	{
-		FText RadioText = FText::FromString(MsgLineButton->RawMsg);
-		if (MsgLineButton->RawMsg.IsNumeric())
-		{
-			const int32 RadioIndex = FCString::Atoi(*MsgLineButton->RawMsg);
-			if (UAssetSubsystem* AssetSubsystem = GetGameInstance()->GetSubsystem<UAssetSubsystem>())
-			{
-				if (AssetSubsystem->CommonAsset && AssetSubsystem->CommonAsset->RadioTexts.IsValidIndex(RadioIndex))
-				{
-					RadioText = ULibraryCommon::GetLocalizedCommonText(this, AssetSubsystem->CommonAsset->RadioTexts[RadioIndex]);
-				}
-			}
-		}
-		MsgLineButton->Msg->SetText(RadioText);
-		MsgLineButton->Msg->SetColorAndOpacity(HeaderColor);
-		break;
-	}
-	case EMsgType::Join:
-		MsgLineButton->Msg->SetText(LOCTEXT("Joined", "Joined"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Grey);
-		break;
-	case EMsgType::Left:
-		MsgLineButton->Msg->SetText(LOCTEXT("Left", "Left"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Grey);
-		break;
-	case EMsgType::Kicked:
-		MsgLineButton->Msg->SetText(LOCTEXT("Kicked", "Kicked"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Grey);
-		break;
-	case EMsgType::Disconnected:
-		MsgLineButton->Msg->SetText(LOCTEXT("Disconnected", "Disconnected"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Grey);
-		break;
-	case EMsgType::Closed:
-		MsgLineButton->Msg->SetText(LOCTEXT("Closed", "Closed"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Grey);
-		break;
-	case EMsgType::Start:
-		MsgLineButton->Msg->SetText(LOCTEXT("GameStart", "Game starts"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::HostChange:
-		MsgLineButton->Msg->SetText(LOCTEXT("BecomeHost", "Becomes the host"));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::ServerNameChange:
-		MsgLineButton->Msg->SetText(FText::Format(LOCTEXT("ServerNameChange", "Server name change to {0}"), FText::FromString(ULibraryCommon::ObfuscateServerName(MsgLineButton->RawMsg, this))));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::ModeNameChange:
-		MsgLineButton->Msg->SetText(FText::Format(LOCTEXT("ModeChange", "Mode change to {0}"), FText::FromString(MsgLineButton->RawMsg)));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::MapNameChange:
-		MsgLineButton->Msg->SetText(FText::Format(LOCTEXT("MapChange", "Map change to {0}"), FText::FromString(MsgLineButton->RawMsg)));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::MatchRoundChange:
-		MsgLineButton->Msg->SetText(FText::Format(LOCTEXT("MatchRoundChange", "Match round change to {0}"), FText::FromString(MsgLineButton->RawMsg)));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
-	case EMsgType::MatchTimeChange:
-		MsgLineButton->Msg->SetText(FText::Format(LOCTEXT("MatchTimeChange", "Match time change to {0}"), FText::FromString(MsgLineButton->RawMsg)));
-		MsgLineButton->Msg->SetColorAndOpacity(Colors::Yellow);
-		break;
+		ScheduleScrollToEnd();
 	}
 }
 
 void UTextChat::RefreshAllMsgLines()
 {
-	if (!MsgContainer) return;
+	UTextChatSubsystem* TextChatSubsystem = GetTextChatSubsystem();
+	const ETeam LocalTeam = TextChatSubsystem ? TextChatSubsystem->GetLocalTeam(ChatContext) : ETeam::NoTeam;
 
 	for (int32 i = 0; i < MsgContainer->GetChildrenCount(); ++i)
 	{
-		if (UMsgLineButton* Line = Cast<UMsgLineButton>(MsgContainer->GetChildAt(i)))
-		{
-			ApplyMsgLineContent(Line);
-		}
-	}
-}
-
-void UTextChat::OnMsgLineClicked(UMsgLineButton* ClickedLine)
-{
-	if (!ClickedLine) return;
-	if (ClickedLine->MsgType != EMsgType::Msg && ClickedLine->MsgType != EMsgType::Radio) return;
-	if (ClickedLine->RawPlayerName.IsEmpty() || ClickedLine->RawPlayerName == GetLocalPlayerName()) return;
-
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
-	{
-		const FText DisplayName = FText::FromString(ULibraryCommon::ObfuscateName(ClickedLine->RawPlayerName, this));
-		if (UISubsystem->MutedChatPlayers.Contains(ClickedLine->RawPlayerName))
-		{
-			UISubsystem->MutedChatPlayers.Remove(ClickedLine->RawPlayerName);
-			NOTIFY(this, Colors::White, FText::Format(LOCTEXT("PlayerUnmuted", "Unmuted {0}"), DisplayName));
-		}
-		else
-		{
-			UISubsystem->MutedChatPlayers.Add(ClickedLine->RawPlayerName);
-			NOTIFY(this, Colors::Yellow, FText::Format(LOCTEXT("PlayerMuted", "Muted {0}"), DisplayName));
-		}
-	}
-
-	if (ActiveInputCapture.IsValid())
-	{
-		FocusEditableTextBoxNextTick();
+		CastChecked<UMsgLine>(MsgContainer->GetChildAt(i))->RefreshContent(LocalTeam);
 	}
 }
 
@@ -558,7 +473,7 @@ void UTextChat::ScheduleFadeOut()
 
 void UTextChat::StartFadeOutStep()
 {
-	if (!GetWorld() || ActiveInputCapture.IsValid()) return;
+	if (!GetWorld() || bIsChatInputOpen) return;
 
 	GetWorld()->GetTimerManager().SetTimer(
 		FadeOutTickTimerHandle,
@@ -571,7 +486,7 @@ void UTextChat::StartFadeOutStep()
 
 void UTextChat::TickFadeOut()
 {
-	if (ActiveInputCapture.IsValid())
+	if (bIsChatInputOpen)
 	{
 		ClearFadeTimers();
 		CurrentFadeAlpha = 1.f;

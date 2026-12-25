@@ -9,8 +9,7 @@ USaveGameSetting::USaveGameSetting()
 	if (DefaultConfig == nullptr) return;
 
 	Language = DefaultConfig->Language;
-	bObfuscateName = DefaultConfig->bObfuscateName;
-	bObfuscateTextChat = DefaultConfig->bObfuscateTextChat;
+	bStreamerMode = DefaultConfig->bStreamerMode;
 
 	MouseSensitivity = DefaultConfig->MouseSensitivity;
 	ControllerSensitivity = DefaultConfig->ControllerSensitivity;

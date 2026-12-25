@@ -6,8 +6,6 @@
 #include "UISubsystem.generated.h"
 
 enum class EHUDState : uint8;
-enum class EMsgType : uint8;
-enum class EChatChannel : uint8;
 enum class ETeam : uint8;
 
 class ABasePlayerState;
@@ -38,8 +36,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnCauseDamage, float TempDamage);
 DECLARE_MULTICAST_DELEGATE(FOnRoundStarted);
 DECLARE_MULTICAST_DELEGATE(FOnRoundEnded);
 DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnAddKillLog, ABasePlayerState* AttackerState, const FText& CauserName, ABasePlayerState* DamagedState);
-DECLARE_MULTICAST_DELEGATE_FiveParams(FOnReceiveMsg, EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel);
-DECLARE_MULTICAST_DELEGATE(FOnObfuscateSettingChanged);
+DECLARE_MULTICAST_DELEGATE(FOnStreamerModeChanged);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnAFKHosting, bool bIsHosting);
 DECLARE_MULTICAST_DELEGATE(FOnTeamPlayerStatesUpdated);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnLocalTeamChange, ETeam Team);
@@ -108,9 +105,7 @@ public:
 	FOnRoundStarted OnRoundStarted;
 	FOnRoundEnded OnRoundEnded;
 	FOnAddKillLog OnAddKillLog;
-	FOnReceiveMsg OnReceiveMsg;
-	FOnObfuscateSettingChanged OnObfuscateSettingChanged;
-	TSet<FString> MutedChatPlayers;
+	FOnStreamerModeChanged OnStreamerModeChanged;
 	FOnAFKHosting OnAFKHosting;
 	FOnTeamPlayerStatesUpdated OnTeamPlayerStatesUpdated;
 	FOnLocalTeamChange OnLocalTeamChange;

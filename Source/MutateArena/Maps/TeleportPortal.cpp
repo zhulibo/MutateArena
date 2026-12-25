@@ -1,20 +1,38 @@
 #include "TeleportPortal.h"
 
 #include "MetaSoundSource.h"
-#include "Components/BoxComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/ArrowComponent.h"
 #include "Components/AudioComponent.h"
+#include "Components/BoxComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "SceneView.h"
 #include "MutateArena/MutateArena.h"
+#include "MutateArena/Characters/BaseCharacter.h"
+#include "MutateArena/Equipments/Equipment.h"
+
+#if WITH_EDITOR
+ATeleportPortal::FOnRebuildPortalMaterialDelegate ATeleportPortal::OnRebuildPortalMaterial;
+#endif
 
 ATeleportPortal::ATeleportPortal()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// 在 TG_PostUpdateWork 阶段更新（此时 PlayerCameraManager 已算完本帧最终相机姿态与 FOV，避免透视画面滞后一帧产生晃动）
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
@@ -22,6 +40,7 @@ ATeleportPortal::ATeleportPortal()
 	PortalMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PortalMesh"));
 	PortalMesh->SetupAttachment(RootComponent);
 	PortalMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PortalMesh->SetCastShadow(false);
 
 	TriggerBox = CreateDefaultSubobject<UBoxComponent>(TEXT("TriggerBox"));
 	TriggerBox->SetupAttachment(RootComponent);
@@ -36,6 +55,22 @@ ATeleportPortal::ATeleportPortal()
 	ExitPoint = CreateDefaultSubobject<UArrowComponent>(TEXT("ExitPoint"));
 	ExitPoint->SetupAttachment(RootComponent);
 	ExitPoint->ArrowColor = FColor::Cyan;
+
+	PortalCapture = CreateDefaultSubobject<USceneCaptureComponent2D>(TEXT("PortalCapture"));
+	PortalCapture->SetupAttachment(RootComponent);
+	PortalCapture->SetAbsolute(true, true, true);
+	PortalCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorHDR;
+	PortalCapture->bCaptureEveryFrame = false;
+	PortalCapture->bCaptureOnMovement = false;
+	PortalCapture->bAlwaysPersistRenderingState = true;
+	PortalCapture->bEnableClipPlane = true;
+	PortalCapture->LODDistanceFactor = 1.5f;
+	// 关闭会与主视口二次叠加或无意义的镜头后处理开销，保留 Lumen GI、阴影、雾效与半透明（体素烟雾/火焰/水面）
+	PortalCapture->ShowFlags.SetMotionBlur(false);
+	PortalCapture->ShowFlags.SetBloom(false);
+	PortalCapture->ShowFlags.SetVignette(false);
+	PortalCapture->ShowFlags.SetGrain(false);
+	PortalCapture->ShowFlags.SetLensFlares(false);
 
 	// 初始化循环音效组件
 	PortalLoopAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("PortalLoopAudioComp"));
@@ -55,6 +90,235 @@ void ATeleportPortal::BeginPlay()
 		PortalLoopAudioComp->SetSound(PortalLoopSound);
 		PortalLoopAudioComp->Play();
 	}
+
+	if (GetNetMode() == NM_DedicatedServer || !TargetPortal)
+	{
+		SetActorTickEnabled(false);
+		return;
+	}
+
+	InitPortalRenderResources();
+}
+
+void ATeleportPortal::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (PortalCapture)
+	{
+		PortalCapture->TextureTarget = nullptr;
+		PortalCapture->ClearHiddenComponents();
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void ATeleportPortal::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	UpdatePortalCapture();
+}
+
+void ATeleportPortal::RebuildPortalMaterial()
+{
+#if WITH_EDITOR
+	OnRebuildPortalMaterial.ExecuteIfBound();
+#endif
+}
+
+FTransform ATeleportPortal::GetPortalSurfaceTransform() const
+{
+	FVector SurfaceCenter = PortalMesh->GetComponentLocation();
+	if (const UStaticMesh* SM = PortalMesh->GetStaticMesh())
+	{
+		SurfaceCenter = PortalMesh->GetComponentTransform().TransformPosition(SM->GetBoundingBox().GetCenter());
+	}
+	return FTransform(ExitPoint->GetComponentQuat(), SurfaceCenter, FVector::OneVector);
+}
+
+void ATeleportPortal::InitPortalRenderResources()
+{
+	// 每扇门独立创建瞬态 HDR RenderTarget，支持同屏多扇门与多窗口 PIE 同时观察而不互相覆盖闪烁
+	PortalRenderTarget = NewObject<UTextureRenderTarget2D>(this);
+	PortalRenderTarget->RenderTargetFormat = ETextureRenderTargetFormat::RTF_RGBA16f;
+	PortalRenderTarget->ClearColor = FLinearColor::Black;
+	PortalRenderTarget->bAutoGenerateMips = false;
+	PortalRenderTarget->InitAutoFormat(RenderTargetWidth, RenderTargetHeight);
+	PortalRenderTarget->UpdateResourceImmediate(true);
+
+	PortalCapture->TextureTarget = PortalRenderTarget;
+
+	PortalMID = PortalMesh->CreateAndSetMaterialInstanceDynamic(0);
+	if (PortalMID)
+	{
+		PortalMID->SetTextureParameterValue(TEXT("PortalTex"), PortalRenderTarget);
+		PortalMID->SetVectorParameterValue(TEXT("PortalParams"), FLinearColor(1.f, 1.f, 0.f, SceneBrightness));
+	}
+}
+
+void ATeleportPortal::UpdatePortalCapture()
+{
+	if (!TargetPortal || !PortalRenderTarget || !PortalMID)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	APlayerController* LocalPC = GEngine ? GEngine->GetFirstLocalPlayerController(World) : nullptr;
+	if (!LocalPC || !LocalPC->PlayerCameraManager)
+	{
+		return;
+	}
+
+	const FMinimalViewInfo& CamView = LocalPC->PlayerCameraManager->GetCameraCacheView();
+	const FVector CamLoc = CamView.Location;
+	const FQuat CamQuat = CamView.Rotation.Quaternion();
+
+	float TanHalfHFOV = FMath::Tan(FMath::DegreesToRadians(CamView.FOV * 0.5f));
+	float TanHalfVFOV = TanHalfHFOV / (16.f / 9.f);
+
+	// 直接从当前本地玩家视口投影矩阵读取精确的水平/垂直半视场正切，适配任意窗口宽高比与开镜缩放
+	if (ULocalPlayer* LP = LocalPC->GetLocalPlayer())
+	{
+		FSceneViewProjectionData ProjData;
+		if (LP->ViewportClient && LP->ViewportClient->Viewport && LP->GetProjectionData(LP->ViewportClient->Viewport, ProjData))
+		{
+			if (ProjData.ProjectionMatrix.M[0][0] > KINDA_SMALL_NUMBER && ProjData.ProjectionMatrix.M[1][1] > KINDA_SMALL_NUMBER)
+			{
+				TanHalfHFOV = 1.f / ProjData.ProjectionMatrix.M[0][0];
+				TanHalfVFOV = 1.f / ProjData.ProjectionMatrix.M[1][1];
+			}
+		}
+	}
+
+	const FTransform EntrySurface = GetPortalSurfaceTransform();
+	const FVector EntryCenter = EntrySurface.GetLocation();
+	const float Dist = FVector::Dist(CamLoc, EntryCenter);
+
+	// 1. 距离裁剪与平滑过渡
+	if (Dist >= MaxRenderDistance)
+	{
+		if (LastActiveAlpha > 0.f)
+		{
+			LastActiveAlpha = 0.f;
+			PortalMID->SetVectorParameterValue(TEXT("PortalParams"), FLinearColor(1.f, 1.f, 0.f, SceneBrightness));
+		}
+		return;
+	}
+
+	const float ActiveAlpha = 1.f - FMath::Clamp((Dist - FadeStartDistance) / FMath::Max(MaxRenderDistance - FadeStartDistance, 1.f), 0.f, 1.f);
+
+	// 2. 五平面包围球视锥裁剪（保证快速甩枪转头进入画面首帧即捕获，无 1 帧黑屏闪切）
+	const float BoundsRadius = PortalMesh->Bounds.SphereRadius + 15.f;
+	const FTransform CamTransform(CamQuat, CamLoc, FVector::OneVector);
+	const FVector ViewPos = CamTransform.InverseTransformPositionNoScale(EntryCenter);
+
+	if (ViewPos.X < -BoundsRadius)
+	{
+		return;
+	}
+
+	const float MaxHalfWidth = ViewPos.X * TanHalfHFOV + BoundsRadius * FMath::Sqrt(1.f + TanHalfHFOV * TanHalfHFOV);
+	if (FMath::Abs(ViewPos.Y) > MaxHalfWidth)
+	{
+		return;
+	}
+
+	const float MaxHalfHeight = ViewPos.X * TanHalfVFOV + BoundsRadius * FMath::Sqrt(1.f + TanHalfVFOV * TanHalfVFOV);
+	if (FMath::Abs(ViewPos.Z) > MaxHalfHeight)
+	{
+		return;
+	}
+
+	// 3. 隔墙遮挡节流：被墙体完全遮挡且距离较远时降频至 4Hz 预热对侧 Lumen/曝光状态，一旦露头或靠近立即满帧率同步
+	const float CurrentTime = World->GetTimeSeconds();
+	const bool bVisibleOnScreen = PortalMesh->WasRecentlyRendered(0.12f);
+	if (!bVisibleOnScreen && Dist > 450.f && (CurrentTime - LastOccludedCaptureTime) < 0.25f)
+	{
+		return;
+	}
+	if (!bVisibleOnScreen)
+	{
+		LastOccludedCaptureTime = CurrentTime;
+	}
+
+	// 4. 将主视口相机通过入口平面 -> Yaw 180° -> 出口平面做纯刚体等距映射
+	const FTransform ExitSurface = TargetPortal->GetPortalSurfaceTransform();
+	const FQuat Flip180(FRotator(0.f, 180.f, 0.f));
+
+	const FVector LocalCamPos = EntrySurface.InverseTransformPositionNoScale(CamLoc);
+	const FVector FlippedCamPos = Flip180.RotateVector(LocalCamPos);
+	const FVector PortalCamLoc = ExitSurface.TransformPositionNoScale(FlippedCamPos);
+
+	const FQuat LocalCamQuat = EntrySurface.GetRotation().Inverse() * CamQuat;
+	const FQuat PortalCamQuat = ExitSurface.GetRotation() * (Flip180 * LocalCamQuat);
+
+	PortalCapture->SetWorldLocationAndRotation(PortalCamLoc, PortalCamQuat);
+
+	// 5. 设置出口平面硬件裁剪面，裁掉目标传送门背后的墙体与门洞前贴花
+	const FVector ExitPlaneAxis = ExitSurface.GetRotation().GetForwardVector();
+	const FVector CamToExit = ExitSurface.GetLocation() - PortalCamLoc;
+	const FVector OutwardNormal = (FVector::DotProduct(CamToExit, ExitPlaneAxis) >= 0.f) ? ExitPlaneAxis : -ExitPlaneAxis;
+	const float PlaneDist = FVector::DotProduct(CamToExit, OutwardNormal);
+
+	PortalCapture->bEnableClipPlane = (PlaneDist > 2.f);
+	PortalCapture->ClipPlaneNormal = OutwardNormal;
+	PortalCapture->ClipPlaneBase = ExitSurface.GetLocation() + OutwardNormal * ClipPlaneOffset;
+
+	// 6. 精确匹配 SceneCapture 视场角与屏幕空间 UV 缩放（预留 4% 过扫描边缘防止门框折射拉伸越界）
+	float XAxisMul = 1.f;
+	float YAxisMul = 1.f;
+	if (RenderTargetWidth > RenderTargetHeight)
+	{
+		YAxisMul = static_cast<float>(RenderTargetWidth) / static_cast<float>(RenderTargetHeight);
+	}
+	else
+	{
+		XAxisMul = static_cast<float>(RenderTargetHeight) / static_cast<float>(RenderTargetWidth);
+	}
+
+	constexpr float Overscan = 1.04f;
+	const float DesiredTanBase = Overscan * FMath::Max(TanHalfHFOV * XAxisMul, TanHalfVFOV * YAxisMul);
+	const float CaptureFOV = FMath::Clamp(FMath::RadiansToDegrees(2.f * FMath::Atan(DesiredTanBase)), 10.f, 165.f);
+	PortalCapture->FOVAngle = CaptureFOV;
+
+	const float ActualTanBase = FMath::Tan(FMath::DegreesToRadians(CaptureFOV * 0.5f));
+	const float TanPortalX = ActualTanBase / XAxisMul;
+	const float TanPortalY = ActualTanBase / YAxisMul;
+	const float UVScaleX = TanHalfHFOV / TanPortalX;
+	const float UVScaleY = TanHalfVFOV / TanPortalY;
+
+	LastActiveAlpha = ActiveAlpha;
+	PortalMID->SetVectorParameterValue(TEXT("PortalParams"), FLinearColor(UVScaleX, UVScaleY, ActiveAlpha, SceneBrightness));
+
+	// 7. 仅在该 PortalCapture 中隐藏目标传送门自身网格以及本地玩家悬浮的 1P 手臂/武器（不改动 bHiddenInSceneCapture 以免影响闪光弹截屏）
+	PortalCapture->ClearHiddenComponents();
+	if (TargetPortal->PortalMesh)
+	{
+		PortalCapture->HideComponent(TargetPortal->PortalMesh);
+	}
+
+	if (ABaseCharacter* ViewChar = Cast<ABaseCharacter>(LocalPC->GetViewTarget()))
+	{
+		if (ViewChar->Mesh1P)
+		{
+			PortalCapture->HideComponent(ViewChar->Mesh1P);
+		}
+
+		TArray<AActor*> AttachedActors;
+		ViewChar->GetAttachedActors(AttachedActors);
+		for (AActor* Attached : AttachedActors)
+		{
+			if (AEquipment* Equip = Cast<AEquipment>(Attached))
+			{
+				if (Equip->EquipmentMesh1P)
+				{
+					PortalCapture->HideComponent(Equip->EquipmentMesh1P);
+				}
+			}
+		}
+	}
+
+	PortalCapture->CaptureScene();
 }
 
 bool ATeleportPortal::TryTeleportActor(AActor* ActorToTeleport)

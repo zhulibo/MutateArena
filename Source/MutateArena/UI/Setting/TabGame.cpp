@@ -28,23 +28,18 @@ void UTabGame::NativeOnInitialized()
 
 	LanguageComboBox->OnGenerateItemWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
 	LanguageComboBox->OnGenerateContentWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
-	ObfuscateNameComboBox->OnGenerateItemWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
-	ObfuscateNameComboBox->OnGenerateContentWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
-	ObfuscateTextChatComboBox->OnGenerateItemWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
-	ObfuscateTextChatComboBox->OnGenerateContentWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
+	StreamerModeComboBox->OnGenerateItemWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
+	StreamerModeComboBox->OnGenerateContentWidget.BindDynamic(this, &ThisClass::GenerateComboBoxWidget);
 
 	LanguageComboBox->AddOption(Settings::EN);
 	LanguageComboBox->AddOption(Settings::ZH);
-	ObfuscateNameComboBox->AddOption(Settings::On);
-	ObfuscateNameComboBox->AddOption(Settings::Off);
-	ObfuscateTextChatComboBox->AddOption(Settings::On);
-	ObfuscateTextChatComboBox->AddOption(Settings::Off);
+	StreamerModeComboBox->AddOption(Settings::On);
+	StreamerModeComboBox->AddOption(Settings::Off);
 	
 	SetUISavedValue();
 	
 	LanguageComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::OnLanguageChanged);
-	ObfuscateNameComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::OnObfuscateNameChanged);
-	ObfuscateTextChatComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::OnObfuscateTextChatChanged);
+	StreamerModeComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::OnStreamerModeChanged);
 
 	SetDefaultHandle = RegisterUIActionBinding(FBindUIActionArgs(SetDefaultData, true, FSimpleDelegate::CreateUObject(this, &ThisClass::SetDefault)));
 }
@@ -115,8 +110,7 @@ void UTabGame::SetUISavedValue()
 		}
 		LanguageComboBox->SetSelectedOption(Language);
 		
-		ObfuscateNameComboBox->SetSelectedOption(StorageSubsystem->CacheSetting->bObfuscateName ? Settings::On : Settings::Off);
-		ObfuscateTextChatComboBox->SetSelectedOption(StorageSubsystem->CacheSetting->bObfuscateTextChat ? Settings::On : Settings::Off);
+		StreamerModeComboBox->SetSelectedOption(StorageSubsystem->CacheSetting->bStreamerMode ? Settings::On : Settings::Off);
 	}
 }
 
@@ -132,34 +126,19 @@ void UTabGame::OnLanguageChanged(FName SelectedItem, ESelectInfo::Type Selection
 	}
 }
 
-void UTabGame::OnObfuscateNameChanged(FName SelectedItem, ESelectInfo::Type SelectionType)
+void UTabGame::OnStreamerModeChanged(FName SelectedItem, ESelectInfo::Type SelectionType)
 {
 	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
 	if (StorageSubsystem && StorageSubsystem->CacheSetting)
 	{
-		StorageSubsystem->CacheSetting->bObfuscateName = SelectedItem == Settings::On;
+		StorageSubsystem->CacheSetting->bStreamerMode = SelectedItem == Settings::On;
 		StorageSubsystem->SaveSetting();
 	}
 
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 	{
-		UISubsystem->OnObfuscateSettingChanged.Broadcast();
+		UISubsystem->OnStreamerModeChanged.Broadcast();
 		UISubsystem->OnOverheadWidgetNeedUpdate.Broadcast();
-	}
-}
-
-void UTabGame::OnObfuscateTextChatChanged(FName SelectedItem, ESelectInfo::Type SelectionType)
-{
-	if (StorageSubsystem == nullptr) StorageSubsystem = GetGameInstance()->GetSubsystem<UStorageSubsystem>();
-	if (StorageSubsystem && StorageSubsystem->CacheSetting)
-	{
-		StorageSubsystem->CacheSetting->bObfuscateTextChat = SelectedItem == Settings::On;
-		StorageSubsystem->SaveSetting();
-	}
-
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
-	{
-		UISubsystem->OnObfuscateSettingChanged.Broadcast();
 	}
 }
 
@@ -177,17 +156,15 @@ void UTabGame::SetDefault()
 				Language = Settings::EN;
 			}
 			LanguageComboBox->SetSelectedOption(Language);
-			ObfuscateNameComboBox->SetSelectedOption(DefaultConfig->bObfuscateName ? Settings::On : Settings::Off);
-			ObfuscateTextChatComboBox->SetSelectedOption(DefaultConfig->bObfuscateTextChat ? Settings::On : Settings::Off);
+			StreamerModeComboBox->SetSelectedOption(DefaultConfig->bStreamerMode ? Settings::On : Settings::Off);
 
 			StorageSubsystem->CacheSetting->Language = DefaultConfig->Language;
-			StorageSubsystem->CacheSetting->bObfuscateName = DefaultConfig->bObfuscateName;
-			StorageSubsystem->CacheSetting->bObfuscateTextChat = DefaultConfig->bObfuscateTextChat;
+			StorageSubsystem->CacheSetting->bStreamerMode = DefaultConfig->bStreamerMode;
 			StorageSubsystem->SaveSetting();
 
 			if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 			{
-				UISubsystem->OnObfuscateSettingChanged.Broadcast();
+				UISubsystem->OnStreamerModeChanged.Broadcast();
 				UISubsystem->OnOverheadWidgetNeedUpdate.Broadcast();
 			}
 		}

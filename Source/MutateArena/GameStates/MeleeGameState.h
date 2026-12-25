@@ -28,7 +28,9 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_Team2Score)
 	float Team2Score = 0.f;
 public:
-	float GetTeamScore(ETeam Team);
+	virtual EScoreboardMode GetScoreboardMode() const override;
+	float GetTeamScore(ETeam Team) const;
+	virtual void SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const override;
 	void AddTeamScore(ETeam Team);
 protected:
 	UFUNCTION()

@@ -105,11 +105,10 @@ FVector AWeapon::CalcFinalTarget(float RecoilVert, float RecoilHor, float Spread
 	return CameraLoc + TargetRotation.Vector() * 10000.f;
 }
 
-bool AWeapon::GetFireLocations(FVector& OutSpawnLocation, FVector& OutMuzzleLocation) const
+bool AWeapon::GetMuzzleLocation(FVector& OutMuzzleLocation) const
 {
-	const AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
 	USkeletalMeshComponent* WeaponMesh = GetVisibleEquipmentMesh();
-	if (!HumanCharacter || !HumanCharacter->Camera || !WeaponMesh)
+	if (!WeaponMesh)
 	{
 		return false;
 	}
@@ -120,10 +119,21 @@ bool AWeapon::GetFireLocations(FVector& OutSpawnLocation, FVector& OutMuzzleLoca
 		return false;
 	}
 
-	// 物理生成起点：统一为角色摄像机世界位置
-	OutSpawnLocation = HumanCharacter->Camera->GetComponentLocation();
 	// 视觉表现起点：自动根据当前视角取 1P 或 3P 模型的枪口位置
 	OutMuzzleLocation = MuzzleSocket->GetSocketTransform(WeaponMesh).GetLocation();
+	return true;
+}
+
+bool AWeapon::GetFireLocations(FVector& OutSpawnLocation, FVector& OutMuzzleLocation) const
+{
+	const AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
+	if (!HumanCharacter || !HumanCharacter->Camera || !GetMuzzleLocation(OutMuzzleLocation))
+	{
+		return false;
+	}
+
+	// 物理生成起点：统一为角色摄像机世界位置
+	OutSpawnLocation = HumanCharacter->Camera->GetComponentLocation();
 	return true;
 }
 
@@ -146,9 +156,9 @@ float AWeapon::CalcVisualBlendDistance(const FVector& SpawnLocation, const FVect
 	return MaxBlendDistance;
 }
 
-void AWeapon::Fire(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed)
+void AWeapon::Fire(const FVector& SpawnLocation, const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed)
 {
-	SpawnProjectile(FinalTarget, FMath::Max(1, ShotCount), SpreadSeed);
+	SpawnProjectile(SpawnLocation, FinalTarget, FMath::Max(1, ShotCount), SpreadSeed);
 	SpendRound();
 }
 

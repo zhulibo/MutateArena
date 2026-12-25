@@ -1,6 +1,5 @@
 #include "CommonHUD.h"
 
-#include "CommonHierarchicalScrollBox.h"
 #include "CommonLazyImage.h"
 #include "CommonTextBlock.h"
 #include "DamageLogLine.h"
@@ -15,7 +14,6 @@
 #include "MutateArena/UI/GameLayout.h"
 #include "MutateArena/UI/TextChat/TextChat.h"
 #include "MutateArena/Utils/LibraryCommon.h"
-#include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/VerticalBox.h"
 #include "Engine/GameInstance.h"
@@ -43,8 +41,8 @@ void UCommonHUD::NativeOnInitialized()
 		UISubsystem->OnBeImmune.AddUObject(this, &ThisClass::OnCombatIconChange, ECombatIconType::BeImmune);
 	}
 	
-	// 默认隐藏聊天输入框与空消息列表
-	TextChat->InitInGameChat();
+	// 注入局内聊天上下文
+	TextChat->SetChatContext(EChatContext::InGame);
 }
 
 void UCommonHUD::NativeDestruct()

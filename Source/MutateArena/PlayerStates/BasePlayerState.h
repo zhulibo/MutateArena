@@ -4,7 +4,7 @@
 #include "MutateArena/Characters/Data/CharacterType.h"
 #include "Online/CoreOnline.h"
 #include "AbilitySystemInterface.h"
-#include "ModularPlayerState.h"
+#include "GameFramework/PlayerState.h"
 #include "TeamType.h"
 #include "BasePlayerState.generated.h"
 
@@ -14,7 +14,7 @@ enum class EMutantName: uint8;
 enum class ECommonInputType : uint8;
 
 UCLASS()
-class MUTATEARENA_API ABasePlayerState : public AModularPlayerState, public IAbilitySystemInterface
+class MUTATEARENA_API ABasePlayerState : public APlayerState, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 

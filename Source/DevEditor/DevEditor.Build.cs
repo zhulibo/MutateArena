@@ -23,6 +23,7 @@ public class DevEditor : ModuleRules
                 "SlateCore",
                 "MutateArena",
                 "ToolMenus",
+                "MaterialEditor",
             }
         );
     }

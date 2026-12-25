@@ -764,19 +764,6 @@ TSharedPtr<const FLobbyMember> UEOSSubsystem::GetMemberByPlayerName(FString Play
 	return nullptr;
 }
 
-FString UEOSSubsystem::GetMemberMsg(TSharedPtr<const FLobbyMember> Member)
-{
-	if (Member)
-	{
-		if (const FSchemaVariant* Attr = Member->Attributes.Find(LobbyAttrs::MemberMsg))
-		{
-			return Attr->GetString();
-		}
-	}
-	
-	return FString();
-}
-
 bool UEOSSubsystem::IsLobbyHost(TSharedPtr<const FLobbyMember> Member)
 {
 	if (CurLobby)

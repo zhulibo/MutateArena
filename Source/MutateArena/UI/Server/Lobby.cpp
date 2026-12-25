@@ -76,8 +76,10 @@ void ULobby::NativeOnInitialized()
 	if (UISubsystem == nullptr) UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer());
 	if (UISubsystem)
 	{
-		UISubsystem->OnObfuscateSettingChanged.AddUObject(this, &ThisClass::OnObfuscateSettingChanged);
+		UISubsystem->OnStreamerModeChanged.AddUObject(this, &ThisClass::OnStreamerModeChanged);
 	}
+
+	TextChat->SetChatContext(EChatContext::Lobby);
 }
 
 UWidget* ULobby::NativeGetDesiredFocusTarget() const
@@ -108,8 +110,6 @@ void ULobby::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	TextChat->ResetChat();
-
 	SetUIAttr();
 	SetUIButtonState();
 	UpdatePlayerList();
@@ -122,13 +122,13 @@ void ULobby::NativeDestruct()
 {
 	if (UISubsystem)
 	{
-		UISubsystem->OnObfuscateSettingChanged.RemoveAll(this);
+		UISubsystem->OnStreamerModeChanged.RemoveAll(this);
 	}
 
 	Super::NativeDestruct();
 }
 
-void ULobby::OnObfuscateSettingChanged()
+void ULobby::OnStreamerModeChanged()
 {
 	if (EOSSubsystem)
 	{
@@ -401,15 +401,6 @@ void ULobby::InitMapComboBox()
 void ULobby::OnLobbyMemberJoined(const FLobbyMemberJoined& LobbyMemberJoined)
 {
 	UpdatePlayerList();
-
-	if (EOSSubsystem)
-	{
-		TextChat->ShowMsg(
-			EMsgType::Join,
-			EOSSubsystem->GetMemberTeam(LobbyMemberJoined.Member), 
-			EOSSubsystem->GetMemberName(LobbyMemberJoined.Member)
-		);
-	}
 }
 
 void ULobby::OnServerNameCommitted(const FText& Text, ETextCommit::Type CommitMethod)
@@ -572,14 +563,6 @@ void ULobby::OnModifyLobbyAttrComplete(bool bWasSuccessful)
 // 大厅属性改变事件
 void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesChanged)
 {
-	FString PlayerName = FString();
-	ETeam PlayerTeam = ETeam::NoTeam;
-	if (EOSSubsystem)
-	{
-		PlayerName = EOSSubsystem->GetMemberName(EOSSubsystem->GetLobbyHost());
-		PlayerTeam = EOSSubsystem->GetMemberTeam(EOSSubsystem->GetLobbyHost());
-	}
-
 	for (auto& ChangedAttribute : LobbyAttributesChanged.ChangedAttributes)
 	{
 		if (ChangedAttribute.Key == LobbyAttrs::ServerName)
@@ -588,15 +571,11 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 			const FString DisplayServerName = ULibraryCommon::ObfuscateServerName(RawServerName, this);
 			ServerNameEditableTextBox->SetText(FText::FromString(DisplayServerName));
 			LastServerName = FText::FromString(DisplayServerName);
-
-			TextChat->ShowMsg(EMsgType::ServerNameChange, PlayerTeam, PlayerName, RawServerName);
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::ModeName)
 		{
 			FString ModeName = ChangedAttribute.Value.Value.GetString();
 			ModeComboBox->SetSelectedOption(FName(ModeName));
-
-			TextChat->ShowMsg(EMsgType::ModeNameChange, PlayerTeam, PlayerName, ULibraryCommon::GetLocalizedCommonText(this, ModeName).ToString());
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::MapName)
 		{
@@ -605,8 +584,6 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 			GetWorld()->GetTimerManager().SetTimerForNextTick([this, MapName]() {
 				MapComboBox->SetSelectedOption(FName(MapName));
 			});
-			
-			TextChat->ShowMsg(EMsgType::MapNameChange, PlayerTeam, PlayerName, ULibraryCommon::GetLocalizedCommonText(this, MapName).ToString());
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::MatchRound)
 		{
@@ -614,8 +591,6 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 			GetWorld()->GetTimerManager().SetTimerForNextTick([this, MatchRound]() {
 				MatchRoundComboBox->SetSelectedOption(FName(MatchRound));
 			});
-
-			TextChat->ShowMsg(EMsgType::MatchRoundChange, PlayerTeam, PlayerName, MatchRound);
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::MatchTime)
 		{
@@ -623,8 +598,6 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 			GetWorld()->GetTimerManager().SetTimerForNextTick([this, MatchTime]() {
 				MatchTimeComboBox->SetSelectedOption(FName(MatchTime));
 			});
-
-			TextChat->ShowMsg(EMsgType::MatchTimeChange, PlayerTeam, PlayerName, MatchTime);
 		}
 		else if (ChangedAttribute.Key == LobbyAttrs::Status)
 		{
@@ -635,8 +608,6 @@ void ULobby::OnLobbyAttrChanged(const FLobbyAttributesChanged& LobbyAttributesCh
 
 			if (EOSSubsystem && EOSSubsystem->GetLobbyStatus() == 1)
 			{
-				TextChat->ShowMsg(EMsgType::Start, PlayerTeam, PlayerName);
-
 				// 如果玩家处于准备状态，则加入游戏
 				if (EOSSubsystem->GetMemberReady(EOSSubsystem->GetLocalMember()))
 				{
@@ -703,22 +674,6 @@ void ULobby::OnModifyLobbyMemberAttrComplete(bool bWasSuccessful)
 // 大厅成员属性改变事件
 void ULobby::OnLobbyMemberAttrChanged(const FLobbyMemberAttributesChanged& LobbyMemberAttributesChanged)
 {
-	if (auto ChangedAttribute = LobbyMemberAttributesChanged.ChangedAttributes.Find(LobbyAttrs::MemberMsg))
-	{
-		FString RawMsg = ChangedAttribute->Value.GetString();
-		FString SeqStr, Body;
-		FString DisplayMsg = RawMsg.Split(TEXT(":"), &SeqStr, &Body) ? Body : RawMsg;
-		if (!DisplayMsg.IsEmpty() && EOSSubsystem)
-		{
-			TextChat->ShowMsg(
-				EMsgType::Msg,
-				EOSSubsystem->GetMemberTeam(LobbyMemberAttributesChanged.Member),
-				EOSSubsystem->GetMemberName(LobbyMemberAttributesChanged.Member),
-				DisplayMsg
-			);
-		}
-	}
-
 	bool bNeedUpdatePlayerList = false;
 	for (const auto& Pair : LobbyMemberAttributesChanged.ChangedAttributes)
 	{
@@ -844,15 +799,6 @@ void ULobby::OnLobbyLeaderChanged(const FLobbyLeaderChanged& LobbyLeaderChanged)
 	SetUIButtonState();
 	
 	UpdatePlayerList();
-	
-	if (EOSSubsystem)
-	{
-		TextChat->ShowMsg(
-			EMsgType::HostChange,
-			EOSSubsystem->GetMemberTeam(LobbyLeaderChanged.Leader),
-			EOSSubsystem->GetMemberName(LobbyLeaderChanged.Leader)
-		);
-	}
 }
 
 // 离开大厅
@@ -882,31 +828,6 @@ void ULobby::OnLeaveLobbyComplete(bool bWasSuccessful)
 void ULobby::OnLobbyMemberLeft(const FLobbyMemberLeft& LobbyMemberLeft)
 {
 	UpdatePlayerList();
-
-	if (EOSSubsystem)
-	{
-		EMsgType MsgType = EMsgType::Left;
-		switch (LobbyMemberLeft.Reason)
-		{
-		case ELobbyMemberLeaveReason::Left:
-			MsgType = EMsgType::Left;
-			break;
-		case ELobbyMemberLeaveReason::Kicked:
-			MsgType = EMsgType::Kicked;
-			break;
-		case ELobbyMemberLeaveReason::Disconnected:
-			MsgType = EMsgType::Disconnected;
-			break;
-		case ELobbyMemberLeaveReason::Closed:
-			MsgType = EMsgType::Closed;
-			break;
-		}
-		TextChat->ShowMsg(
-			MsgType,
-			EOSSubsystem->GetMemberTeam(LobbyMemberLeft.Member),
-			EOSSubsystem->GetMemberName(LobbyMemberLeft.Member)
-		);
-	}
 }
 
 // 被踢出大厅事件

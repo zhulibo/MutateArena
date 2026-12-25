@@ -314,16 +314,17 @@ void UCombatComponent::GiveEquipment(AEquipment* Equipment)
 	// 2. 转换装备自身为被持有状态（关闭地面物理、设置Owner）
 	Equipment->OnGiven(HumanChar);
 
+	// 装备入库时即在服务端授予 GA（由 UGA_Equipment::CanActivateAbility 校验是否为当前手持武器），避免切枪后首枪因 Spec 尚未同步而被吞掉
+	if (HumanChar->HasAuthority())
+	{
+		Equipment->GiveAbilities(HumanChar->GetAbilitySystemComponent());
+	}
+
 	// 3. 开局生成时 CurEquipmentSlot 为 None，所有武器均走 else 分支进入已入库状态；
 	// 仅当客户端晚收到当前手持武器的 OnRep 或原地替换当前手持槽位武器时，才直接激活挂载。
 	if (bIsCurrent)
 	{
 		AttachToHand(Equipment, Sockets::SuffixR);
-
-		if (HumanChar->HasAuthority())
-		{
-			Equipment->GiveAbilities(HumanChar->GetAbilitySystemComponent());
-		}
 
 		RefreshCurEquipmentState();
 	}
@@ -419,12 +420,6 @@ void UCombatComponent::InstantSwap(EEquipmentSlot TargetSlot)
 
 	AEquipment* OldCurEquipment = GetCurEquipment();
 
-	// 移除旧装备的GA
-	if (HumanChar->HasAuthority() && OldCurEquipment)
-	{
-		OldCurEquipment->ClearAbilities(HumanChar->GetAbilitySystemComponent());
-	}
-
 	if (OldCurEquipment)
 	{
 		HolsterEquipment(OldCurEquipment);
@@ -436,10 +431,16 @@ void UCombatComponent::InstantSwap(EEquipmentSlot TargetSlot)
 		LastEquipmentSlot = EEquipmentSlot::Slot3;
 	}
 
-	// 切枪时同步取消瞄准 GA 并清空残留后坐力，避免 UGA_Equipment_Aim 悬空激活及跨武器残留压枪拉扯
+	// 切枪时同步取消旧装备的活跃技能并清空残留后坐力，防止跨武器残留动作或压枪拉扯
 	if (UAbilitySystemComponent* ASC = HumanChar->GetAbilitySystemComponent())
 	{
-		FGameplayTagContainer CancelTags(TAG_ABILITY_EQUIPMENT_AIM);
+		FGameplayTagContainer CancelTags;
+		CancelTags.AddTag(TAG_ABILITY_EQUIPMENT_AIM);
+		CancelTags.AddTag(TAG_ABILITY_WEAPON_FIRE);
+		CancelTags.AddTag(TAG_ABILITY_WEAPON_RELOAD);
+		CancelTags.AddTag(TAG_ABILITY_WEAPON_RELOAD_SHOTGUN);
+		CancelTags.AddTag(TAG_ABILITY_MELEE_ATTACK);
+		CancelTags.AddTag(TAG_ABILITY_THROWABLE_THROW);
 		ASC->CancelAbilities(&CancelTags);
 	}
 	if (HumanChar->RecoilComp)
@@ -452,12 +453,6 @@ void UCombatComponent::InstantSwap(EEquipmentSlot TargetSlot)
 	bPrevEffectiveAiming = false;
 
 	AttachToHand(TargetEquipment, Sockets::SuffixR);
-
-	// 添加新装备的GA
-	if (HumanChar->HasAuthority())
-	{
-		TargetEquipment->GiveAbilities(HumanChar->GetAbilitySystemComponent());
-	}
 	
 	RefreshCurEquipmentState();
 }

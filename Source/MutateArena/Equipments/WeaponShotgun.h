@@ -13,6 +13,6 @@ public:
 	AWeaponShotgun();
 
 	virtual FVector CalcFinalTarget(float RecoilVert, float RecoilHor, float SpreadPitch, float SpreadYaw) const override;
-	virtual void SpawnProjectile(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed) override;
+	virtual void SpawnProjectile(const FVector& SpawnLocation, const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed) override;
 
 };

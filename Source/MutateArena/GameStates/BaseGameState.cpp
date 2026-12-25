@@ -12,7 +12,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "MutateArena/Maps/Environment/EnvironmentManager.h"
 #include "MutateArena/System/UISubsystem.h"
-#include "MutateArena/UI/TextChat/TextChat.h"
+#include "MutateArena/UI/HUD/Scoreboard/ScoreboardTypes.h"
 #include "MutateArena/Utils/LibraryCommon.h"
 #include "Net/UnrealNetwork.h"
 
@@ -153,14 +153,6 @@ void ABaseGameState::MulticastMeleeLog_Implementation(const FText& AttackerName,
 	}
 }
 
-void ABaseGameState::MulticastSendMsg_Implementation(const EMsgType MsgType, const ETeam Team, const FString& PlayerName, const FString& Msg, const EChatChannel Channel)
-{
-	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetWorld()->GetFirstLocalPlayerFromController()))
-	{
-		UISubsystem->OnReceiveMsg.Broadcast(MsgType, Team, PlayerName, Msg, Channel);
-	}
-}
-
 void ABaseGameState::AddEquipment(AEquipment* InEquipment)
 {
 	if (InEquipment)
@@ -175,6 +167,33 @@ void ABaseGameState::RemoveEquipment(AEquipment* InEquipment)
 	{
 		AllEquipments.RemoveSwap(InEquipment);
 	}
+}
+
+EScoreboardMode ABaseGameState::GetScoreboardMode() const
+{
+	// 子类必须显式指定计分板模式，未覆写时直接触发断言暴露问题
+	checkNoEntry();
+	return EScoreboardMode::Mutation;
+}
+
+void ABaseGameState::SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const
+{
+	checkNoEntry();
+}
+
+void ABaseGameState::SortTeamMatchPlayers(TArray<ABasePlayerState*>& Players)
+{
+	// 团队对抗通用排序：有阵营队员优先于未分队玩家，再按 击杀(降) -> 伤害(降) -> 死亡(升) -> PlayerId(升) 稳定排序
+	Algo::Sort(Players, [](const ABasePlayerState* A, const ABasePlayerState* B)
+	{
+		const bool bANoTeam = (A->Team == ETeam::NoTeam);
+		const bool bBNoTeam = (B->Team == ETeam::NoTeam);
+		if (bANoTeam != bBNoTeam) return !bANoTeam;
+		if (A->Kill != B->Kill) return A->Kill > B->Kill;
+		if (A->Damage != B->Damage) return A->Damage > B->Damage;
+		if (A->Death != B->Death) return A->Death < B->Death;
+		return A->GetPlayerId() < B->GetPlayerId();
+	});
 }
 
 #undef LOCTEXT_NAMESPACE

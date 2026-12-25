@@ -10,6 +10,9 @@ struct FGameplayAbilityTargetData_FireInfo : public FGameplayAbilityTargetData
 	GENERATED_BODY()
 
 	UPROPERTY()
+	FVector_NetQuantize SpawnLocation = FVector::ZeroVector;
+
+	UPROPERTY()
 	FVector_NetQuantize FinalTarget = FVector::ZeroVector;
 
 	UPROPERTY()
@@ -27,10 +30,11 @@ struct FGameplayAbilityTargetData_FireInfo : public FGameplayAbilityTargetData
 	// 网络序列化（决定了数据怎么在网线中打包传输）
 	bool NetSerialize(FArchive& Ar, class UPackageMap* Map, bool& bOutSuccess)
 	{
+		const bool bSpawnSuccess = SpawnLocation.NetSerialize(Ar, Map, bOutSuccess);
 		const bool bTargetSuccess = FinalTarget.NetSerialize(Ar, Map, bOutSuccess);
 		Ar << SpreadSeed;
 		Ar << ShotCount;
-		bOutSuccess = bTargetSuccess && !Ar.IsError();
+		bOutSuccess = bSpawnSuccess && bTargetSuccess && !Ar.IsError();
 		return bOutSuccess;
 	}
 };

@@ -34,9 +34,6 @@ protected:
 	TObjectPtr<class UMutationMutant> MutationMutant;
 
 	UPROPERTY(meta = (BindWidget))
-	class UScoreboard* Scoreboard;
-
-	UPROPERTY(meta = (BindWidget))
 	class URadialMenuContainer* RadialMenuContainer;
 	
 };

@@ -6,6 +6,7 @@
 #include "MutateArena/PlayerControllers/TeamDeadMatchController.h"
 #include "Net/UnrealNetwork.h"
 #include "MutateArena/PlayerStates/TeamType.h"
+#include "MutateArena/UI/HUD/Scoreboard/ScoreboardTypes.h"
 
 ATeamDeadMatchGameState::ATeamDeadMatchGameState()
 {
@@ -47,7 +48,12 @@ void ATeamDeadMatchGameState::WatchGameState()
 	}
 }
 
-float ATeamDeadMatchGameState::GetTeamScore(ETeam Team)
+EScoreboardMode ATeamDeadMatchGameState::GetScoreboardMode() const
+{
+	return EScoreboardMode::TeamMatch;
+}
+
+float ATeamDeadMatchGameState::GetTeamScore(ETeam Team) const
 {
 	switch (Team)
 	{
@@ -58,6 +64,11 @@ float ATeamDeadMatchGameState::GetTeamScore(ETeam Team)
 	default:
 		return 0;
 	}
+}
+
+void ATeamDeadMatchGameState::SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const
+{
+	SortTeamMatchPlayers(Players);
 }
 
 void ATeamDeadMatchGameState::AddTeamScore(ETeam Team)

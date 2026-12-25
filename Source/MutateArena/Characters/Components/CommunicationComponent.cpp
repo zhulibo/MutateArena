@@ -4,6 +4,7 @@
 #include "MetaSoundSource.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DecalComponent.h"
+#include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "MutateArena/Assets/Data/CommonAsset.h"
 #include "MutateArena/Characters/BaseCharacter.h"
@@ -13,7 +14,7 @@
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/AssetSubsystem.h"
 #include "MutateArena/System/DataAssetManager.h"
-#include "MutateArena/UI/TextChat/TextChat.h"
+#include "MutateArena/System/TextChat/ChatTypes.h"
 
 UCommunicationComponent::UCommunicationComponent()
 {
@@ -31,8 +32,8 @@ void UCommunicationComponent::OnRegister()
 
 void UCommunicationComponent::SendRadio(int32 RadioIndex)
 {
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (Now - LastRadioSendTime < 1.0) return;
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastRadioSendTime < ChatRules::MinRadioIntervalSeconds) return;
 	LastRadioSendTime = Now;
 
 	ABaseController* BaseController = Cast<ABaseController>(BaseChar->GetController());

@@ -417,6 +417,7 @@ void AEquipment::DestroyEquipment()
 void AEquipment::GiveAbilities(UAbilitySystemComponent* ASC)
 {
 	if (!ASC || !HasAuthority()) return;
+	if (!GrantedAbilityHandles.IsEmpty()) return;
 
 	for (const TSoftClassPtr<UGameplayAbility>& AbilitySoftClass : GetEquipmentAsset()->GetGrantedAbilities())
 	{

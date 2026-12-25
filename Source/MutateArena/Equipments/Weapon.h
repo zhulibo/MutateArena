@@ -44,10 +44,11 @@ protected:
 public:
 	float LastFireTime = 0.f;
 	virtual FVector CalcFinalTarget(float RecoilVert, float RecoilHor, float SpreadPitch, float SpreadYaw) const;
+	bool GetMuzzleLocation(FVector& OutMuzzleLocation) const;
 	bool GetFireLocations(FVector& OutSpawnLocation, FVector& OutMuzzleLocation) const;
 	float CalcVisualBlendDistance(const FVector& SpawnLocation, const FVector& ShotDirection, float MaxBlendDistance = 1000.f) const;
-	virtual void Fire(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed);
-	virtual void SpawnProjectile(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed) {}
+	virtual void Fire(const FVector& SpawnLocation, const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed);
+	virtual void SpawnProjectile(const FVector& SpawnLocation, const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed) {}
 	bool HasBoltAction() const;
 	void TriggerShellEject();
 	void TriggerBoltAction();

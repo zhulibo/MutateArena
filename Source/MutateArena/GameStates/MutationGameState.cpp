@@ -8,6 +8,7 @@
 #include "MutateArena/PlayerStates/MutationPlayerState.h"
 #include "MutateArena/PlayerStates/TeamType.h"
 #include "MutateArena/System/UISubsystem.h"
+#include "MutateArena/UI/HUD/Scoreboard/ScoreboardTypes.h"
 #include "Net/UnrealNetwork.h"
 
 AMutationGameState::AMutationGameState()
@@ -248,4 +249,21 @@ void AMutationGameState::SetHUDTeamNum(int32 TeamNum, ETeam Team)
 	{
 		MutationController->SetHUDTeamNum(TeamNum, Team);
 	}
+}
+
+EScoreboardMode AMutationGameState::GetScoreboardMode() const
+{
+	return EScoreboardMode::Mutation;
+}
+
+void AMutationGameState::SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const
+{
+	// 突变模式排序：伤害(降) -> 感染(降) -> 存活(降) -> PlayerId(升)
+	Algo::Sort(Players, [](const ABasePlayerState* A, const ABasePlayerState* B)
+	{
+		if (A->Damage != B->Damage) return A->Damage > B->Damage;
+		if (A->Infect != B->Infect) return A->Infect > B->Infect;
+		if (A->Survive != B->Survive) return A->Survive > B->Survive;
+		return A->GetPlayerId() < B->GetPlayerId();
+	});
 }

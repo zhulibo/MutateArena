@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Abilities/Tasks/AbilityTask_WaitDelay.h"
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "MutateArena/Characters/HumanCharacter.h"
 #include "MutateArena/Characters/Components/CombatComponent.h"
@@ -149,6 +150,8 @@ void UGA_Weapon_Fire::LocalFireOnce()
 	
 	if (HumanChar->IsLocallyControlled())
 	{
+		if (!HumanChar->Camera) return;
+
 		CurWeapon->LastFireTime = GetWorld()->GetTimeSeconds();
 
 		// 1. 先读取当前已累积的后坐力与本发散布计算弹道落点（确保静止首发指哪打哪，不受本发即将产生的后坐力污染）
@@ -157,6 +160,7 @@ void UGA_Weapon_Fire::LocalFireOnce()
 		const float RecoilVert = RecoilComp->GetCurRecoilVert();
 		const float RecoilHor = RecoilComp->GetCurRecoilHor();
 		const FVector2D Spread = RecoilComp->GetCurSpreadVector();
+		const FVector_NetQuantize SpawnLocation = HumanChar->Camera->GetComponentLocation();
 		const FVector_NetQuantize FinalTarget = CurWeapon->CalcFinalTarget(
 			RecoilVert,
 			RecoilHor,
@@ -169,6 +173,7 @@ void UGA_Weapon_Fire::LocalFireOnce()
 		RecoilComp->IncRecoil(ShotCount);
 
 		FGameplayAbilityTargetData_FireInfo* FireData = new FGameplayAbilityTargetData_FireInfo();
+		FireData->SpawnLocation = SpawnLocation;
 		FireData->FinalTarget = FinalTarget;
 		FireData->SpreadSeed = SpreadSeed;
 		FireData->ShotCount = static_cast<uint8>(FMath::Clamp(ShotCount, 1, 255));
@@ -202,7 +207,7 @@ void UGA_Weapon_Fire::LocalFireOnce()
 		CueParams.AbilityLevel = FMath::Clamp(SpreadSeed, 1, 31); // 种子通过 AbilityLevel 传递（GC 网络序列化上限 31）
 		ASC->ExecuteGameplayCue(TAG_GC_WEAPON_FIRE, CueParams);
 
-		CurWeapon->Fire(FinalTarget, ShotCount, SpreadSeed);
+		CurWeapon->Fire(SpawnLocation, FinalTarget, ShotCount, SpreadSeed);
 	}
 }
 
@@ -232,7 +237,7 @@ void UGA_Weapon_Fire::OnTargetDataReceived(const FGameplayAbilityTargetDataHandl
 			if (!HumanChar->IsLocallyControlled())
 			{
 				CurWeapon->LastFireTime = GetWorld()->GetTimeSeconds();
-				CurWeapon->Fire(FireData->FinalTarget, ShotCount, FireData->SpreadSeed);
+				CurWeapon->Fire(FireData->SpawnLocation, FireData->FinalTarget, ShotCount, FireData->SpreadSeed);
 			}
 
 			FGameplayCueParameters CueParams;

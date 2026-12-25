@@ -44,6 +44,8 @@ public:
 	
 	virtual void AddToPlayerStates(ABasePlayerState* BasePlayerState, ETeam Team) override;
 	virtual void RemoveFromPlayerStates(ABasePlayerState* BasePlayerState, ETeam Team) override;
+	virtual EScoreboardMode GetScoreboardMode() const override;
+	virtual void SortScoreboardPlayers(TArray<ABasePlayerState*>& Players) const override;
 protected:
 	virtual void OnRep_Team1PlayerStates() override;
 	virtual void OnRep_Team2PlayerStates() override;

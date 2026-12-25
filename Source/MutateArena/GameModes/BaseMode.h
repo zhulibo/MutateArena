@@ -2,13 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
-#include "ModularGameMode.h"
+#include "GameFramework/GameMode.h"
+#include "MutateArena/System/TextChat/ChatTypes.h"
 #include "BaseMode.generated.h"
 
-enum class ETeam : uint8;
-
 UCLASS(Abstract)
-class MUTATEARENA_API ABaseMode : public AModularGameMode
+class MUTATEARENA_API ABaseMode : public AGameMode
 {
 	GENERATED_BODY()
 
@@ -27,6 +26,9 @@ public:
 		float RawDamage, float TakenDamage, const FGameplayTagContainer& DamageTags, AActor* DamageCauser);
 	virtual void OnCharacterKilled(AActor* DamagedActor, AController* DamagedController, ABasePlayerState* DamagedState,
 		ABasePlayerState* AttackerState, const FGameplayTagContainer& DamageTags, AActor* DamageCauser, UObject* SourceObject) {}
+
+	// 局内聊天/无线电/系统消息的服务端统一分发入口（单通道保序与队内过滤）
+	void BroadcastChatMessage(EMsgType MsgType, const class ABasePlayerState* SubjectPlayerState, EChatChannel Channel = EChatChannel::All, const FString& Msg = FString());
 	
 protected:
 	virtual void BeginPlay() override;

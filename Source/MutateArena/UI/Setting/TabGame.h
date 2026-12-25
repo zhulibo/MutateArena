@@ -39,14 +39,9 @@ protected:
 	void OnLanguageChanged(FName SelectedItem, ESelectInfo::Type SelectionType);
 
 	UPROPERTY(meta = (BindWidget))
-	UCommonComboBox2* ObfuscateNameComboBox;
+	UCommonComboBox2* StreamerModeComboBox;
 	UFUNCTION()
-	void OnObfuscateNameChanged(FName SelectedItem, ESelectInfo::Type SelectionType);
-
-	UPROPERTY(meta = (BindWidget))
-	UCommonComboBox2* ObfuscateTextChatComboBox;
-	UFUNCTION()
-	void OnObfuscateTextChatChanged(FName SelectedItem, ESelectInfo::Type SelectionType);
+	void OnStreamerModeChanged(FName SelectedItem, ESelectInfo::Type SelectionType);
 
 	UPROPERTY(EditAnywhere)
 	FDataTableRowHandle SetDefaultData;

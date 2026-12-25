@@ -32,10 +32,10 @@ public:
 	float ThirdPersonProbeSize = 12.f;
 	// 第三人称观战相机俯仰角下限（度）
 	UPROPERTY(EditAnywhere, Category = "Spectator|ThirdPerson")
-	float ThirdPersonMinPitch = -75.f;
+	float ThirdPersonMinPitch = -90.f;
 	// 第三人称观战相机俯仰角上限（度）
 	UPROPERTY(EditAnywhere, Category = "Spectator|ThirdPerson")
-	float ThirdPersonMaxPitch = 75.f;
+	float ThirdPersonMaxPitch = 90.f;
 	// 切入第三人称或切换观战目标时的默认俯仰角（度）
 	UPROPERTY(EditAnywhere, Category = "Spectator|ThirdPerson")
 	float ThirdPersonDefaultPitch = -15.f;

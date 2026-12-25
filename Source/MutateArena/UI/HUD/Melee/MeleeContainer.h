@@ -22,10 +22,6 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	class UMeleeHUD* MeleeHUD;
 
-	// 计分板
-	UPROPERTY(meta = (BindWidget))
-	class UScoreboard* Scoreboard;
-
 	// 轮盘选择器
 	UPROPERTY(meta = (BindWidget))
 	class URadialMenuContainer* RadialMenuContainer;

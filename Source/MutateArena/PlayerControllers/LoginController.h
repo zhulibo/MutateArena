@@ -1,11 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ModularPlayerController.h"
+#include "GameFramework/PlayerController.h"
 #include "LoginController.generated.h"
 
 UCLASS()
-class MUTATEARENA_API ALoginController : public AModularPlayerController
+class MUTATEARENA_API ALoginController : public APlayerController
 {
 	GENERATED_BODY()
 

@@ -177,18 +177,18 @@ float EvalWaterCaustics(float2 PosMeters, float Time, float WaveScale, float Wav
 	float2 RefractedP = PosMeters + WaveGrad * 0.22f;
 
 	float2 CS_Caust = float2(0.7985f, 0.6020f); // ~37 deg
-	float2 P1 = RefractedP * (1.85f * Scale) + float2(T * 0.18f, -T * 0.11f);
-	float2 P2 = WaterRot2D(RefractedP, CS_Caust) * (2.35f * Scale) + float2(-T * 0.14f, T * 0.19f);
+	float2 P1 = RefractedP * (2.15f * Scale) + float2(T * 0.18f, -T * 0.11f);
+	float2 P2 = WaterRot2D(RefractedP, CS_Caust) * (2.75f * Scale) + float2(-T * 0.14f, T * 0.19f);
 
 	float E1 = WaterVoronoiEdge(P1, T * 1.15f);
 	float E2 = WaterVoronoiEdge(P2, T * 1.35f + 2.1f);
 
-	float Web1 = pow(saturate(1.0f - E1 * 2.1f), 3.2f);
-	float Web2 = pow(saturate(1.0f - E2 * 2.1f), 3.2f);
-	float Combined = max(Web1, Web2 * 0.9f) + (Web1 * Web2) * 0.65f;
-	float SoftGlow = pow(saturate(1.0f - 0.55f * (E1 + E2)), 2.2f) * 0.28f;
+	// 收细并锐化亮丝，去掉宽糊底雾，呈现清透泳池焦散网格
+	float Web1 = pow(saturate(1.0f - E1 * 4.5f), 4.5f);
+	float Web2 = pow(saturate(1.0f - E2 * 4.5f), 4.5f);
+	float Combined = max(Web1, Web2 * 0.85f) + (Web1 * Web2) * 0.85f;
 
-	return saturate(Combined + SoftGlow);
+	return saturate(Combined);
 }
 
 // 有机岸边/障碍物泡沫：结合波高脉动与细碎蕾丝状噪声打破死白直线边

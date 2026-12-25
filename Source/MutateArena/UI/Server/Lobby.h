@@ -26,7 +26,7 @@ protected:
 	void SetUIAttr();
 	void SetUIButtonState();
 	void UpdatePlayerList();
-	void OnObfuscateSettingChanged();
+	void OnStreamerModeChanged();
 	void InitMapComboBox();
 	int32 GetFocusedPlayerIndex(class UCommonHierarchicalScrollBox* Container);
 

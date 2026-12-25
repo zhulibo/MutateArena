@@ -24,7 +24,7 @@ FVector AWeaponShotgun::CalcFinalTarget(float RecoilVert, float RecoilHor, float
 	return Super::CalcFinalTarget(RecoilVert, RecoilHor, 0.f, 0.f);
 }
 
-void AWeaponShotgun::SpawnProjectile(const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed)
+void AWeaponShotgun::SpawnProjectile(const FVector& SpawnLocation, const FVector& FinalTarget, int32 ShotCount, int32 SpreadSeed)
 {
 	AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
 	if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
@@ -34,9 +34,8 @@ void AWeaponShotgun::SpawnProjectile(const FVector& FinalTarget, int32 ShotCount
 		return;
 	}
 
-	FVector SpawnLocation;
 	FVector MuzzleLocation;
-	if (!GetFireLocations(SpawnLocation, MuzzleLocation))
+	if (!GetMuzzleLocation(MuzzleLocation))
 	{
 		return;
 	}

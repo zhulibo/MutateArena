@@ -13,7 +13,7 @@ AWeaponGeneric::AWeaponGeneric()
 {
 }
 
-void AWeaponGeneric::SpawnProjectile(const FVector& FinalTarget, int32, int32)
+void AWeaponGeneric::SpawnProjectile(const FVector& SpawnLocation, const FVector& FinalTarget, int32, int32)
 {
 	AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
 	if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
@@ -22,9 +22,8 @@ void AWeaponGeneric::SpawnProjectile(const FVector& FinalTarget, int32, int32)
 		return;
 	}
 
-	FVector SpawnLocation;
 	FVector MuzzleLocation;
-	if (!GetFireLocations(SpawnLocation, MuzzleLocation))
+	if (!GetMuzzleLocation(MuzzleLocation))
 	{
 		return;
 	}

@@ -1,18 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "ModularPlayerController.h"
+#include "GameFramework/PlayerController.h"
+#include "MutateArena/System/TextChat/ChatTypes.h"
 #include "BaseController.generated.h"
 
 enum class EHUDState : uint8;
 struct FInputActionValue;
 enum class ETeam : uint8;
-enum class EMsgType : uint8;
-enum class EChatChannel : uint8;
 enum class ECommonInputType : uint8;
 
 UCLASS()
-class MUTATEARENA_API ABaseController : public AModularPlayerController
+class MUTATEARENA_API ABaseController : public APlayerController
 {
 	GENERATED_BODY()
 	
@@ -30,10 +29,6 @@ protected:
 	virtual void OnUnPossess() override;
 	void SyncLocalPlayerInfoToState();
 	void OnInputMethodChanged(ECommonInputType NewInputType);
-	UPROPERTY()
-	class ABaseMode* BaseMode;
-	UPROPERTY()
-	class ABaseGameState* BaseGameState;
 	UPROPERTY()
 	class UStorageSubsystem* StorageSubsystem;
 
@@ -96,7 +91,9 @@ public:
 	UFUNCTION(Server, Reliable)
 	void ServerSendRadioMsg(int32 RadioIndex);
 	UFUNCTION(Client, Reliable)
-	void ClientReceiveMsg(EMsgType MsgType, ETeam Team, const FString& PlayerName, const FString& Msg, EChatChannel Channel);
+	void ClientReceiveMsg(const FChatMessage& Message);
+
+	void NotifyPlayerActive();
 	
 	UFUNCTION()
 	void GiveEquipment(FString EquipmentName);
@@ -104,8 +101,7 @@ public:
 	float LastActiveTime;
 
 private:
-	TArray<double> RecentServerChatTimes;
-	double ServerChatMutedUntil = -100.0;
+	FChatRateLimiter ServerChatRateLimiter;
 	double LastServerRadioTime = -100.0;
 	
 };

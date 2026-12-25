@@ -99,6 +99,10 @@ void UGA_Throwable_Throw::OnMontageFinished()
 
 void UGA_Throwable_Throw::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
+	AThrowable* ThrowableToClean = Cast<AThrowable>(GetSourceObject(Handle, ActorInfo));
+	UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+	const bool bShouldClearAbilities = bHasThrownOut && HasAuthority(&ActivationInfo);
+
 	AHumanCharacter* HumanChar = GetHumanCharacter();
 	UCombatComponent* CombatComp = HumanChar ? HumanChar->CombatComp : nullptr;
 
@@ -109,4 +113,9 @@ void UGA_Throwable_Throw::EndAbility(const FGameplayAbilitySpecHandle Handle, co
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+
+	if (bShouldClearAbilities && ThrowableToClean && ASC)
+	{
+		ThrowableToClean->ClearAbilities(ASC);
+	}
 }

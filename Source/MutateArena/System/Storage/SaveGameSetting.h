@@ -21,14 +21,12 @@ public:
 	USaveGameSetting();
 
 	UPROPERTY()
-	int32 Version = 2;
+	int32 Version = 3;
 
 	UPROPERTY()
 	FName Language;
 	UPROPERTY()
-	bool bObfuscateName;
-	UPROPERTY()
-	bool bObfuscateTextChat;
+	bool bStreamerMode;
 
 	UPROPERTY()
 	float MouseSensitivity;

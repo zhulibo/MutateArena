@@ -4,7 +4,7 @@
 #include "AbilitySystemInterface.h"
 #include "GameplayCueInterface.h"
 #include "GameplayEffectTypes.h"
-#include "ModularCharacter.h"
+#include "GameFramework/Character.h"
 #include "MutateArena/Interfaces/CombatTarget.h"
 #include "BaseCharacter.generated.h"
 
@@ -12,7 +12,7 @@ class USceneCaptureComponent2D;
 class UCharacterAsset;
 
 UCLASS(Abstract)
-class MUTATEARENA_API ABaseCharacter : public AModularCharacter, public IAbilitySystemInterface, public IGameplayCueInterface, public ICombatTarget
+class MUTATEARENA_API ABaseCharacter : public ACharacter, public IAbilitySystemInterface, public IGameplayCueInterface, public ICombatTarget
 {
 	GENERATED_BODY()
 
