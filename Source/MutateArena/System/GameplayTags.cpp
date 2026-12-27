@@ -101,20 +101,6 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_SPORE, "State.Environment.Spore"); // 孢�
 UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_MAGSTORM, "State.Environment.Magstorm"); // 磁暴 电子设备失效
 UE_DEFINE_GAMEPLAY_TAG(TAG_STATE_ENV_RADIATION, "State.Environment.Radiation"); // 辐射 人类和突变体最大生命值降低
 
-// Environment 视觉参数
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS, "Environment.UDS"); // 定义父级标签 用于判断是否是UDS
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_SunLightIntensity, "Environment.UDS.SunLightIntensity");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_MoonLightIntensity, "Environment.UDS.MoonLightIntensity");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_RayleighScatteringColor_Day, "Environment.UDS.RayleighScatteringColor(Day)");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_SkyLightIntensity, "Environment.UDS.SkyLightIntensity");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_CloudColor, "Environment.UDS.CloudColor");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_BaseFogDensity, "Environment.UDS.BaseFogDensity");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_VolumetricFogExtinction, "Environment.UDS.VolumetricFogExtinction");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDS_GroundFogExtinction_Manual, "Environment.UDS.GroundFogExtinction(Manual)");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDW, "Environment.UDW"); // 定义父级标签 用于判断是否是UDW
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDW_Rain, "Environment.UDW.Rain");
-UE_DEFINE_GAMEPLAY_TAG(TAG_ENV_UDW_CloudCoverage, "Environment.UDW.CloudCoverage");
-
 // Chemistry
 UE_DEFINE_GAMEPLAY_TAG(TAG_CHEM_ELEMENT_WATER, "Chem.Element.Water");
 UE_DEFINE_GAMEPLAY_TAG(TAG_CHEM_ELEMENT_WATER_ACID, "Chem.Element.Water.Acid");

@@ -24,10 +24,6 @@
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/Equipments/Equipment.h"
 
-#if WITH_EDITOR
-ATeleportPortal::FOnRebuildPortalMaterialDelegate ATeleportPortal::OnRebuildPortalMaterial;
-#endif
-
 ATeleportPortal::ATeleportPortal()
 {
 	// 在 TG_PostUpdateWork 阶段更新（此时 PlayerCameraManager 已算完本帧最终相机姿态与 FOV，避免透视画面滞后一帧产生晃动）
@@ -54,23 +50,8 @@ ATeleportPortal::ATeleportPortal()
 
 	ExitPoint = CreateDefaultSubobject<UArrowComponent>(TEXT("ExitPoint"));
 	ExitPoint->SetupAttachment(RootComponent);
+	ExitPoint->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
 	ExitPoint->ArrowColor = FColor::Cyan;
-
-	PortalCapture = CreateDefaultSubobject<USceneCaptureComponent2D>(TEXT("PortalCapture"));
-	PortalCapture->SetupAttachment(RootComponent);
-	PortalCapture->SetAbsolute(true, true, true);
-	PortalCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorHDR;
-	PortalCapture->bCaptureEveryFrame = false;
-	PortalCapture->bCaptureOnMovement = false;
-	PortalCapture->bAlwaysPersistRenderingState = true;
-	PortalCapture->bEnableClipPlane = true;
-	PortalCapture->LODDistanceFactor = 1.5f;
-	// 关闭会与主视口二次叠加或无意义的镜头后处理开销，保留 Lumen GI、阴影、雾效与半透明（体素烟雾/火焰/水面）
-	PortalCapture->ShowFlags.SetMotionBlur(false);
-	PortalCapture->ShowFlags.SetBloom(false);
-	PortalCapture->ShowFlags.SetVignette(false);
-	PortalCapture->ShowFlags.SetGrain(false);
-	PortalCapture->ShowFlags.SetLensFlares(false);
 
 	// 初始化循环音效组件
 	PortalLoopAudioComp = CreateDefaultSubobject<UAudioComponent>(TEXT("PortalLoopAudioComp"));
@@ -106,6 +87,8 @@ void ATeleportPortal::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		PortalCapture->TextureTarget = nullptr;
 		PortalCapture->ClearHiddenComponents();
+		PortalCapture->DestroyComponent();
+		PortalCapture = nullptr;
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -116,13 +99,6 @@ void ATeleportPortal::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	UpdatePortalCapture();
-}
-
-void ATeleportPortal::RebuildPortalMaterial()
-{
-#if WITH_EDITOR
-	OnRebuildPortalMaterial.ExecuteIfBound();
-#endif
 }
 
 FTransform ATeleportPortal::GetPortalSurfaceTransform() const
@@ -145,6 +121,24 @@ void ATeleportPortal::InitPortalRenderResources()
 	PortalRenderTarget->InitAutoFormat(RenderTargetWidth, RenderTargetHeight);
 	PortalRenderTarget->UpdateResourceImmediate(true);
 
+	// 仅在运行时动态创建 PortalCapture，避免使用绝对坐标的相机图标停留在编辑器世界原点
+	PortalCapture = NewObject<USceneCaptureComponent2D>(this, TEXT("PortalCapture"));
+	PortalCapture->SetupAttachment(RootComponent);
+	PortalCapture->SetAbsolute(true, true, true);
+	PortalCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorHDR;
+	PortalCapture->bCaptureEveryFrame = false;
+	PortalCapture->bCaptureOnMovement = false;
+	PortalCapture->bAlwaysPersistRenderingState = true;
+	PortalCapture->bEnableClipPlane = true;
+	PortalCapture->LODDistanceFactor = 1.5f;
+	// 关闭会与主视口二次叠加或无意义的镜头后处理开销，保留 Lumen GI、阴影、雾效与半透明（体素烟雾/火焰/水面）
+	PortalCapture->ShowFlags.SetMotionBlur(false);
+	PortalCapture->ShowFlags.SetBloom(false);
+	PortalCapture->ShowFlags.SetVignette(false);
+	PortalCapture->ShowFlags.SetGrain(false);
+	PortalCapture->ShowFlags.SetLensFlares(false);
+	PortalCapture->RegisterComponent();
+
 	PortalCapture->TextureTarget = PortalRenderTarget;
 
 	PortalMID = PortalMesh->CreateAndSetMaterialInstanceDynamic(0);
@@ -157,7 +151,7 @@ void ATeleportPortal::InitPortalRenderResources()
 
 void ATeleportPortal::UpdatePortalCapture()
 {
-	if (!TargetPortal || !PortalRenderTarget || !PortalMID)
+	if (!TargetPortal || !PortalCapture || !PortalRenderTarget || !PortalMID)
 	{
 		return;
 	}
@@ -192,6 +186,19 @@ void ATeleportPortal::UpdatePortalCapture()
 
 	const FTransform EntrySurface = GetPortalSurfaceTransform();
 	const FVector EntryCenter = EntrySurface.GetLocation();
+
+	// 仅从正面（+ExitPoint 箭头朝向侧）观察时渲染对侧画面，背面直接跳过捕获并显示纯灰
+	const FVector FrontNormal = EntrySurface.GetRotation().GetForwardVector();
+	if (FVector::DotProduct(CamLoc - EntryCenter, FrontNormal) <= 0.f)
+	{
+		if (LastActiveAlpha > 0.f)
+		{
+			LastActiveAlpha = 0.f;
+			PortalMID->SetVectorParameterValue(TEXT("PortalParams"), FLinearColor(1.f, 1.f, 0.f, SceneBrightness));
+		}
+		return;
+	}
+
 	const float Dist = FVector::Dist(CamLoc, EntryCenter);
 
 	// 1. 距离裁剪与平滑过渡
@@ -255,10 +262,8 @@ void ATeleportPortal::UpdatePortalCapture()
 	PortalCapture->SetWorldLocationAndRotation(PortalCamLoc, PortalCamQuat);
 
 	// 5. 设置出口平面硬件裁剪面，裁掉目标传送门背后的墙体与门洞前贴花
-	const FVector ExitPlaneAxis = ExitSurface.GetRotation().GetForwardVector();
-	const FVector CamToExit = ExitSurface.GetLocation() - PortalCamLoc;
-	const FVector OutwardNormal = (FVector::DotProduct(CamToExit, ExitPlaneAxis) >= 0.f) ? ExitPlaneAxis : -ExitPlaneAxis;
-	const float PlaneDist = FVector::DotProduct(CamToExit, OutwardNormal);
+	const FVector OutwardNormal = ExitSurface.GetRotation().GetForwardVector();
+	const float PlaneDist = FVector::DotProduct(ExitSurface.GetLocation() - PortalCamLoc, OutwardNormal);
 
 	PortalCapture->bEnableClipPlane = (PlaneDist > 2.f);
 	PortalCapture->ClipPlaneNormal = OutwardNormal;
@@ -357,7 +362,7 @@ bool ATeleportPortal::TryTeleportActor(AActor* ActorToTeleport)
 	FQuat Flip180 = FQuat(FRotator(0.f, 180.f, 0.f));
 
 	// 定义一个向前推出的安全距离，防止强行传送后物体边缘卡在墙壁内部
-	float SafePushOffset = -40.f;
+	float SafePushOffset = 40.f;
 	FVector ForwardPush = ExitTransform.GetRotation().GetForwardVector() * SafePushOffset;
 
 	bool bHasTeleported = false;

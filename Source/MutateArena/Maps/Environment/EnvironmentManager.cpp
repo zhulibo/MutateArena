@@ -2,16 +2,11 @@
 #include "EnvironmentAsset.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
-#include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/System/GameplayTags.h"
-#include "Kismet/GameplayStatics.h"
-#include "Components/SkyLightComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
-#include "Kismet/KismetMaterialLibrary.h"
-#include "Materials/MaterialParameterCollection.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
@@ -22,20 +17,11 @@ AEnvironmentManager::AEnvironmentManager()
 {
 	bReplicates = true;
 	bAlwaysRelevant = true;
-
-	TransitionTimeline = CreateDefaultSubobject<UTimelineComponent>(TEXT("TransitionTimeline"));
 }
 
 void AEnvironmentManager::BeginPlay()
 {
 	Super::BeginPlay();
-
-	if (TransitionCurve)
-	{
-		FOnTimelineFloat TimelineProgress;
-		TimelineProgress.BindUFunction(this, FName("OnTimelineTick"));
-		TransitionTimeline->AddInterpFloat(TransitionCurve, TimelineProgress);
-	}
 }
 
 void AEnvironmentManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -253,151 +239,5 @@ void AEnvironmentManager::RemoveEnvironmentEffects(FGameplayTag EnvironmentTag)
 
 void AEnvironmentManager::OnRep_ActiveEnvironments()
 {
-	RecalculateVisualTargets();
-}
-
-void AEnvironmentManager::RecalculateVisualTargets()
-{
-	// 1. 扫描所有生效的环境，确保它们的参数已经记录在初始缓存字典中
-	for (const FActiveEnvironment& Env : ActiveEnvironments)
-	{
-		if (!Env.EnvAsset) continue;
-
-		for (const auto& ScalarPair : Env.EnvAsset->ScalarParameters)
-		{
-			// 如果是第一次遇到这个参数，去物理组件上读取其原始值并缓存
-			if (!InitialScalarParams.Contains(ScalarPair.Key))
-			{
-				float BaseValue = 0.f;
-				if (ScalarPair.Key.MatchesTag(TAG_ENV_UDS))
-				{
-					BaseValue = ReceiveReadUDSScalarParam(ScalarPair.Key);
-				}
-				else if (ScalarPair.Key.MatchesTag(TAG_ENV_UDW))
-				{
-					BaseValue = ReceiveReadUDWScalarParam(ScalarPair.Key);
-				}
-				else if (MPC_Env)
-				{
-					BaseValue = UKismetMaterialLibrary::GetScalarParameterValue(GetWorld(), MPC_Env, ScalarPair.Key.GetTagName());
-				}
-
-				InitialScalarParams.Add(ScalarPair.Key, BaseValue);
-
-				// 把初始值赋值给当前值，不然 StartScalarParams 第一次找不到键
-				if (!CurrentScalarParams.Contains(ScalarPair.Key))
-				{
-					CurrentScalarParams.Add(ScalarPair.Key, BaseValue);
-				}
-			}
-		}
-
-		for (const auto& ColorPair : Env.EnvAsset->ColorParameters)
-		{
-			if (!InitialColorParams.Contains(ColorPair.Key))
-			{
-				FLinearColor BaseColor = FLinearColor::White;
-				if (ColorPair.Key.MatchesTag(TAG_ENV_UDS))
-				{
-					BaseColor = ReceiveReadUDSColorParam(ColorPair.Key);
-				}
-				else if (ColorPair.Key.MatchesTag(TAG_ENV_UDW))
-				{
-					BaseColor = ReceiveReadUDWColorParam(ColorPair.Key);
-				}
-				else if (MPC_Env)
-				{
-					BaseColor = UKismetMaterialLibrary::GetVectorParameterValue(GetWorld(), MPC_Env, ColorPair.Key.GetTagName());
-				}
-
-				InitialColorParams.Add(ColorPair.Key, BaseColor);
-
-				if (!CurrentColorParams.Contains(ColorPair.Key))
-				{
-					CurrentColorParams.Add(ColorPair.Key, BaseColor);
-				}
-			}
-		}
-	}
-
-	// 2. 先用默认值，然后覆盖环境值，这样当环境被Deactivate，且没有其他环境接管该参数时，能降级到初始值。
-	TargetScalarParams = InitialScalarParams;
-	TargetColorParams = InitialColorParams;
-
-	// 3. 覆盖环境值
-	for (const FActiveEnvironment& Env : ActiveEnvironments)
-	{
-		if (!Env.EnvAsset) continue;
-
-		for (const auto& ScalarPair : Env.EnvAsset->ScalarParameters)
-		{
-			TargetScalarParams[ScalarPair.Key] = ScalarPair.Value;
-		}
-		for (const auto& ColorPair : Env.EnvAsset->ColorParameters)
-		{
-			TargetColorParams[ColorPair.Key] = ColorPair.Value;
-		}
-	}
-
-	// 4. 将当前状态存为过渡起点
-	StartScalarParams = CurrentScalarParams;
-	StartColorParams = CurrentColorParams;
-
-	// 5. 播放时间轴执行平滑过渡
-	if (TransitionTimeline)
-	{
-		TransitionTimeline->PlayFromStart();
-	}
-}
-
-void AEnvironmentManager::OnTimelineTick(float Value)
-{
-	// 处理浮点参数插值
-	for (const auto& TargetPair : TargetScalarParams)
-	{
-		float StartVal = StartScalarParams.Contains(TargetPair.Key) ? StartScalarParams[TargetPair.Key] : 0.0f;
-		float LerpedVal = FMath::Lerp(StartVal, TargetPair.Value, Value);
-
-		// Add 方法的行为是添加或更新
-		CurrentScalarParams.Add(TargetPair.Key, LerpedVal);
-
-		if (TargetPair.Key.MatchesTag(TAG_ENV_UDS))
-		{
-			UE_LOG(LogTemp, Warning, TEXT("ReceiveUpdateUDSScalarParam TargetPair.Key, LerpedVal: %s, %f"), *TargetPair.Key.ToString(), LerpedVal);
-			ReceiveUpdateUDSScalarParam(TargetPair.Key, LerpedVal);
-		}
-		else if (TargetPair.Key.MatchesTag(TAG_ENV_UDW))
-		{
-			UE_LOG(LogTemp, Warning, TEXT("ReceiveUpdateUDWScalarParam TargetPair.Key, LerpedVal: %s, %f"), *TargetPair.Key.ToString(), LerpedVal);
-			ReceiveUpdateUDWScalarParam(TargetPair.Key, LerpedVal);
-		}
-		else if (MPC_Env)
-		{
-			UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), MPC_Env, TargetPair.Key.GetTagName(), LerpedVal);
-		}
-	}
-
-	// 处理颜色参数插值
-	for (const auto& TargetPair : TargetColorParams)
-	{
-		FLinearColor StartVal = StartColorParams.Contains(TargetPair.Key) ? StartColorParams[TargetPair.Key] : FLinearColor::White;
-		FLinearColor LerpedVal = FMath::Lerp(StartVal, TargetPair.Value, Value);
-
-		CurrentColorParams.Add(TargetPair.Key, LerpedVal);
-
-		if (TargetPair.Key.MatchesTag(TAG_ENV_UDS))
-		{
-			UE_LOG(LogTemp, Warning, TEXT("ReceiveUpdateUDSColorParam TargetPair.Key, LerpedVal: %s, %s"), *TargetPair.Key.ToString(), *LerpedVal.ToString());
-			ReceiveUpdateUDSColorParam(TargetPair.Key, LerpedVal);
-		}
-		else if (TargetPair.Key.MatchesTag(TAG_ENV_UDW))
-		{
-			UE_LOG(LogTemp, Warning, TEXT("ReceiveUpdateUDWColorParam TargetPair.Key, LerpedVal: %s, %s"), *TargetPair.Key.ToString(), *LerpedVal.ToString());
-			ReceiveUpdateUDWColorParam(TargetPair.Key, LerpedVal);
-		}
-		else if (MPC_Env)
-		{
-			UKismetMaterialLibrary::SetVectorParameterValue(GetWorld(), MPC_Env, TargetPair.Key.GetTagName(), LerpedVal);
-		}
-	}
+	// 后续重构新天气系统时在此驱动视觉过渡
 }

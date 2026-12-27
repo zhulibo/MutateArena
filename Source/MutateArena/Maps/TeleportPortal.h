@@ -30,15 +30,6 @@ public:
 	// 获取传送门平面的几何中心与朝向基准（供跨门相机映射与裁剪平面使用）
 	FTransform GetPortalSurfaceTransform() const;
 
-	// 编辑器内一键自动配置并保存 M_TeleportPortal 材质节点（接入 /MutateArena/TeleportPortal.ush）
-	UFUNCTION(CallInEditor, Category = "Portal")
-	void RebuildPortalMaterial();
-
-#if WITH_EDITOR
-	DECLARE_DELEGATE(FOnRebuildPortalMaterialDelegate);
-	static FOnRebuildPortalMaterialDelegate OnRebuildPortalMaterial;
-#endif
-
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -66,10 +57,6 @@ public:
 	// 传送出口标记（位置与朝向）
 	UPROPERTY(VisibleAnywhere)
 	UArrowComponent* ExitPoint;
-
-	// 实时捕获对侧视角的虚拟相机组件
-	UPROPERTY(VisibleAnywhere, Category = "Portal|Render")
-	TObjectPtr<USceneCaptureComponent2D> PortalCapture;
 
 	// 目标传送门（在关卡中相互指定）
 	UPROPERTY(EditAnywhere)
@@ -112,6 +99,9 @@ public:
 	float SceneBrightness = 1.f;
 
 private:
+	UPROPERTY(Transient)
+	TObjectPtr<USceneCaptureComponent2D> PortalCapture;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UTextureRenderTarget2D> PortalRenderTarget;
 
