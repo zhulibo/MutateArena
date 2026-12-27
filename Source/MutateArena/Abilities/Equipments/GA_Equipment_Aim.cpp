@@ -47,7 +47,6 @@ void UGA_Equipment_Aim::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	}
 
 	CombatComp->bIsAiming = true;
-	HumanChar->UpdateMaxWalkSpeed();
 }
 
 void UGA_Equipment_Aim::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
@@ -58,7 +57,6 @@ void UGA_Equipment_Aim::EndAbility(const FGameplayAbilitySpecHandle Handle, cons
 		{
 			CombatComp->bIsAiming = false;
 		}
-		HumanChar->UpdateMaxWalkSpeed();
 	}
 
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);

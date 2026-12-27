@@ -142,7 +142,9 @@ public:
 	float GetDamageReceivedMul();
 	float GetRepelReceivedMul();
 	float GetCharacterLevel();
-	float GetMaxWalkSpeed();
+	float GetMaxWalkSpeed() const;
+	// 获取角色当前状态下的额外移速倍率（如人类持枪/机瞄倍率，突变体默认 1.f）
+	virtual float GetMoveSpeedMultiplier() const { return 1.f; }
 	float GetJumpZVelocity();
 	float GetBodyResistance();
 
@@ -154,6 +156,10 @@ public:
 	// 近战刀伤/爪伤屏幕血痕映射的参考伤害区间 [轻击参考伤害, 重击参考伤害]
 	UPROPERTY(EditAnywhere, Category = "Hurt")
 	FVector2D MeleeHurtDamageRange = FVector2D(40.f, 400.f);
+	// 头部骨骼名称列表（供爆头判定，未命中列表时兼容匹配包含 "head" 的骨骼名）
+	UPROPERTY(EditAnywhere, Category = "Hurt")
+	TArray<FName> HeadBoneNames = { FName(TEXT("head")) };
+	virtual bool IsHeadBone(FName BoneName) const;
 	virtual bool IsAimingDownSights() const { return false; }
 
 	// 懒加载角色数据资产（PossessedBy 可能早于 BeginPlay，客户端 Multicast 也可能早于 BeginPlay）
@@ -237,9 +243,7 @@ protected:
 	virtual void OnHealthChanged(const FOnAttributeChangeData& Data);
 	void OnJumpZVelocityChanged(const FOnAttributeChangeData& Data);
 	void OnMaxWalkSpeedChanged(const FOnAttributeChangeData& Data);
-public:
-	virtual void UpdateMaxWalkSpeed();
-protected:
+	void RefreshLevel1MaxWalkSpeed();
 
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;

@@ -12,6 +12,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "MutateArena/Abilities/MAGameplayEffectContext.h"
 #include "MutateArena/Abilities/Characters/GE_Damage.h"
+#include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
 #include "MutateArena/System/GameplayTags.h"
 
@@ -150,6 +151,10 @@ void ULibraryCombat::ApplyPointDamage(
 		if (FMAGameplayEffectContext* MAContext = FMAGameplayEffectContext::ExtractEffectContext(Context))
 		{
 			MAContext->SetShotDirection(HitFromDirection);
+			if (const ABaseCharacter* TargetChar = Cast<ABaseCharacter>(TargetActor))
+			{
+				MAContext->SetIsHeadshot(TargetChar->IsHeadBone(ContextHit.BoneName));
+			}
 		}
 
 		ApplyDamageSpecToASC(TargetASC, BaseDamage, Context, DamageTag);

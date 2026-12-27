@@ -74,7 +74,8 @@ void AStun::ServerExplode()
 		return;
 	}
 
-	AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwner());
+	APawn* InstigatorPawn = InstigatorController.IsValid() ? InstigatorController->GetPawn().Get() : Cast<APawn>(GetOwner());
+	ABasePlayerState* InstigatorPS = InstigatorController.IsValid() ? InstigatorController->GetPlayerState<ABasePlayerState>() : nullptr;
 	
 	if (OwnerTeam == ETeam::NoTeam) SetOwnerTeam();
 
@@ -91,7 +92,7 @@ void AStun::ServerExplode()
 			if (PlayerStates[i])
 			{
 				AActor* TeamActor = PlayerStates[i]->GetPawn();
-				if (TeamActor && TeamActor != HumanCharacter)
+				if (TeamActor && TeamActor != InstigatorPawn)
 				{
 					ActorsToIgnore.AddUnique(TeamActor);
 				}
@@ -154,7 +155,8 @@ void AStun::ServerExplode()
 				if (FragStun->StunEffectClass)
 				{
 					FGameplayEffectContextHandle ContextHandle = TargetASC->MakeEffectContext();
-					ContextHandle.AddInstigator(HumanCharacter, this);
+					AActor* InstigatorActor = InstigatorPS ? static_cast<AActor*>(InstigatorPS) : static_cast<AActor*>(InstigatorPawn);
+					ContextHandle.AddInstigator(InstigatorActor, this);
 					TargetASC->ApplyGameplayEffectToSelf(FragStun->StunEffectClass->GetDefaultObject<UGameplayEffect>(), 1.0f, ContextHandle);
 				}
 			}

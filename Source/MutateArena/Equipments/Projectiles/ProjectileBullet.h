@@ -17,6 +17,8 @@ class MUTATEARENA_API AProjectileBullet : public AProjectile
 public:
 	AProjectileBullet();
 
+	virtual void Tick(float DeltaTime) override;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -50,6 +52,9 @@ protected:
 	TSet<AActor*> DamagedActors;
 	// 延迟一帧恢复速度的辅助函数
 	void RestoreVelocity(FVector NewVelocity);
+
+	// 记录上一帧世界位置，用于高速子弹重叠时补做精确骨骼射线检测判定爆头
+	FVector PrevLocation = FVector::ZeroVector;
 
 	// 缓存开火时的控制器，防止发射者死亡后弹体飞行期间击杀归属丢失
 	TWeakObjectPtr<AController> InstigatorController;

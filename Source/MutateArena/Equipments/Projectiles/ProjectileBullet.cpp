@@ -39,6 +39,7 @@ void AProjectileBullet::BeginPlay()
 
 	SetLifeSpan(LifeTime);
 
+	PrevLocation = GetActorLocation();
 	CurrentPenetrationPower = InitialPenetrationPower;
 	InstigatorController = GetInstigatorController();
 
@@ -47,6 +48,13 @@ void AProjectileBullet::BeginPlay()
 	// 对角色是重叠，比较方便处理穿透
 	CollisionBox->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::OnBeginOverlap);
 	CollisionBox->OnComponentEndOverlap.AddUniqueDynamic(this, &ThisClass::OnEndOverlap);
+}
+
+void AProjectileBullet::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	PrevLocation = GetActorLocation();
 }
 
 void AProjectileBullet::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
@@ -69,6 +77,7 @@ void AProjectileBullet::OnHit(UPrimitiveComponent* HitComp, AActor* OtherActor, 
 		// 调用传送门封装完善的公共冷却与数学转换核心
 		if (Portal->TryTeleportActor(this))
 		{
+			PrevLocation = GetActorLocation();
 			// 规避飞出时由于极近距离发生相互卡死和无限套娃
 			CollisionBox->IgnoreActorWhenMoving(Portal, true);
 			CollisionBox->IgnoreActorWhenMoving(Portal->TargetPortal, true);
@@ -229,6 +238,7 @@ void AProjectileBullet::RestoreVelocity(FVector NewVelocity)
 		// 强行把子弹沿着射击方向挪动 2 厘米，让它彻底进入“穿透状态”。
 		FVector SafeAdvance = NewVelocity.GetSafeNormal() * 2.0f;
 		SetActorLocation(GetActorLocation() + SafeAdvance);
+		PrevLocation = GetActorLocation();
 
 		// 强制对齐旋转，保证穿透后视觉轨迹绝对笔直
 		SetActorRotation(NewVelocity.Rotation());
@@ -277,6 +287,15 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 
 		// 如果 GetActor() 为空，或者 ImpactPoint 是完美的 (0,0,0)，说明这是非扫掠造成的重叠
 		FHitResult ValidHit = SweepResult;
+		if (OtherComp)
+		{
+			FHitResult BoneHit;
+			FCollisionQueryParams BoneTraceParams(SCENE_QUERY_STAT(BulletBoneTrace), false, this);
+			if (OtherComp->LineTraceComponent(BoneHit, PrevLocation, GetActorLocation() + ShotDirection * 100.f, BoneTraceParams))
+			{
+				ValidHit = BoneHit;
+			}
+		}
 		if (ValidHit.GetActor() == nullptr || ValidHit.ImpactPoint.IsNearlyZero())
 		{
 			ValidHit.ImpactPoint = GetActorLocation();
@@ -284,9 +303,13 @@ void AProjectileBullet::OnBeginOverlap(UPrimitiveComponent* OverlappedComponent,
 			ValidHit.HitObjectHandle = FActorInstanceHandle(DamagedActor);
 		}
 
-		// 计算最终伤害
+		// 计算最终伤害（命中头部骨骼时乘算装备配置的爆头倍率）
 		float FlightDistance = FVector::Distance(SpawnLocation, GetActorLocation());
 		float FinalDamage = GetDamage(FlightDistance) * (CurrentPenetrationPower / InitialPenetrationPower);
+		if (DamagedActor->IsHeadBone(ValidHit.BoneName))
+		{
+			FinalDamage *= GetHeadshotDamageMul();
+		}
 
 		// 服务端应用伤害
 		if (HasAuthority())

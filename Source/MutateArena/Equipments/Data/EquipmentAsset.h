@@ -477,6 +477,9 @@ protected:
 	float WalkSpeedMul = 1.f;
 	UPROPERTY(EditAnywhere, meta = (EditCondition = "ParentAsset == nullptr"))
 	float AimingWalkSpeedMul = 1.f;
+	// 爆头伤害倍率（命中角色头部骨骼时乘算，默认 2 倍；子皮肤自动继承父资产）
+	UPROPERTY(EditAnywhere, meta = (EditCondition = "ParentAsset == nullptr"))
+	float HeadshotDamageMul = 2.f;
 
 public:
 	UPROPERTY(EditAnywhere)
@@ -608,6 +611,11 @@ public:
 	float GetAimingWalkSpeedMul() const
 	{
 		return ParentAsset ? ParentAsset->GetAimingWalkSpeedMul() : AimingWalkSpeedMul;
+	}
+
+	float GetHeadshotDamageMul() const
+	{
+		return ParentAsset ? ParentAsset->GetHeadshotDamageMul() : HeadshotDamageMul;
 	}
 
 	virtual FPrimaryAssetId GetPrimaryAssetId() const override

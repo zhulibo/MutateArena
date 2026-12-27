@@ -20,6 +20,7 @@ public:
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void TickComponent(float DeltaSeconds, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 protected:
@@ -92,6 +93,9 @@ public:
 
 	// 切换
 	void InstantSwap(EEquipmentSlot TargetType);
+	// 服务端开局发枪或切换配装时向非房主主控客机下发初始激活槽位（因 CurEquipmentSlot 改为 COND_SkipOwner 防止快速连切回弹）
+	UFUNCTION(Client, Reliable)
+	void ClientInitEquipmentSlot(EEquipmentSlot TargetSlot, AEquipment* TargetEquipment, EEquipmentSlot InLastSlot);
 
 	// 瞄准（服务端通过 COND_SkipOwner 仅同步给远端模拟代理，主控端与服务端由 GA_Equipment_Aim 本地直接维护以防止延迟回弹）
 	UPROPERTY(Replicated)
@@ -107,9 +111,8 @@ public:
 		return LastSpreadSeed;
 	}
 
-	// 销毁
-	UFUNCTION(Server, Reliable)
-	void ServerDestroyEquipments(bool bIsDestroySlot1 = true);
+	// 销毁（仅服务端权威调用，断线/非死亡销毁角色时由 EndPlay 自动触发）
+	void DestroyEquipments(bool bIsDestroySlot1 = true);
 
 	// 近战
 	void SetAttackCollisionEnabled(bool bIsEnabled);

@@ -78,7 +78,7 @@ void ULoadoutComponent::ServerSpawnEquipments_Implementation(EEquipmentName Slot
 	if (HumanChar->bIsDead || !bCanSwitchLoadout || CombatComp == nullptr) return;
 
 	// 若角色身上已有旧装备（如开局阶段切换 Loadout），先在服务端统一销毁清理
-	CombatComp->ServerDestroyEquipments_Implementation(true);
+	CombatComp->DestroyEquipments(true);
 
 #if WITH_EDITOR
 	if (const UDevSetting* DevSetting = GetDefault<UDevSetting>())
@@ -176,6 +176,11 @@ void ULoadoutComponent::ServerSpawnEquipments_Implementation(EEquipmentName Slot
 	}
 	CombatComp->LastEquipmentSlot = InitialLastSlot;
 	bHasInitLoadout = true;
+
+	if (!HumanChar->IsLocallyControlled())
+	{
+		CombatComp->ClientInitEquipmentSlot(InitialActiveSlot, CombatComp->GetEquipmentBySlot(InitialActiveSlot), InitialLastSlot);
+	}
 }
 
 // 给予检测到的重叠装备

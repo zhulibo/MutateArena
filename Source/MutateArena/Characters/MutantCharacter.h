@@ -69,6 +69,8 @@ protected:
 	UPROPERTY()
 	FTimerHandle StillTimerHandle;
 	bool bHasActivateRestoreAbility = false;
+	bool bIsMoveInputActive = false;
+	void ResetRestoreTimerIfStill();
 	void ActivateRestoreAbility();
 	void EndRestoreAbility();
 

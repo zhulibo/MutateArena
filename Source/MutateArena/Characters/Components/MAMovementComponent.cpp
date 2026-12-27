@@ -69,26 +69,51 @@ bool UMAMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
    return Super::DoJump(bReplayingMoves, DeltaTime);
 }
 
+float UMAMovementComponent::GetCurrentMaxWalkSpeed() const
+{
+	float Speed = MaxWalkSpeed;
+	if (const ABaseCharacter* BaseChar = Cast<ABaseCharacter>(CharacterOwner))
+	{
+		const float AttrSpeed = BaseChar->GetMaxWalkSpeed();
+		if (AttrSpeed > 0.f)
+		{
+			Speed = AttrSpeed * BaseChar->GetMoveSpeedMultiplier();
+		}
+	}
+	return Speed;
+}
+
 float UMAMovementComponent::GetMaxSpeed() const
 {
-   if (IsCrouching())
-   {
-      // 1. 在空中蹲跳时，最大速度上限按正常站立行走速度（或专门的鬼跳速度上限）计算
-      // 否则在空中按住 WASD 时，AirControl 会把你的目标速度限制在 MaxWalkSpeedCrouched
-      if (IsFalling())
-      {
-         return MaxWalkSpeed;
-      }
-
-      // 2. 落地瞬间如果处于鬼跳宽限期内，同样返回正常速度上限
-      // 防止 CalcVelocity 在落地那一帧把 Velocity 直接 Clamp 到蹲伏速度
-      if (GetWorld() && GetWorld()->GetTimeSeconds() - LastLandedTime <= BHopPostLandGraceTime)
-      {
-         return MaxWalkSpeed;
-      }
-   }
-
-   return Super::GetMaxSpeed();
+	switch (MovementMode)
+	{
+	case MOVE_Walking:
+	case MOVE_NavWalking:
+	{
+		const float EffectiveWalkSpeed = GetCurrentMaxWalkSpeed();
+		if (IsCrouching())
+		{
+			// 落地瞬间如果处于鬼跳宽限期内，返回站立速度上限，防止 CalcVelocity 把动量 Clamp 到蹲伏速度
+			if (GetWorld() && GetWorld()->GetTimeSeconds() - LastLandedTime <= BHopPostLandGraceTime)
+			{
+				return EffectiveWalkSpeed;
+			}
+			return EffectiveWalkSpeed * 0.5f;
+		}
+		return EffectiveWalkSpeed;
+	}
+	case MOVE_Falling:
+		// 空中（含空中蹲跳）按站立有效速度上限计算，避免 AirControl 被蹲伏速度截断
+		return GetCurrentMaxWalkSpeed();
+	case MOVE_Custom:
+		if (CustomMovementMode == CMOVE_Ladder)
+		{
+			return GetCurrentMaxWalkSpeed() * LadderSpeedMultiplier;
+		}
+		return MaxCustomMovementSpeed;
+	default:
+		return Super::GetMaxSpeed();
+	}
 }
 
 // 临时提高 MaxStepHeight 为45.f（ABaseCharacter 中设为了 MaxStepHeight = 20.f）。允许角色跨上较高障碍物，同时保证从较低边缘走下时能脱离地面进入 Falling 状态并触发 Landed 事件
@@ -118,8 +143,8 @@ void UMAMovementComponent::PhysLadder(float deltaTime, int32 Iterations)
 {
     if (deltaTime < MIN_TICK_TIME) return;
 
-    // 【动态计算梯子速度】：读取角色的 MaxWalkSpeed，如果角色被加减速，爬梯子速度会自动同步变化
-    float CurrentLadderSpeed = MaxWalkSpeed * LadderSpeedMultiplier;
+    // 【动态计算梯子速度】：实时读取当前有效行走速度，加减速/持枪/机瞄状态自动同步变化
+    float CurrentLadderSpeed = GetCurrentMaxWalkSpeed() * LadderSpeedMultiplier;
 
     // 1. 获取输入并计算目标速度
     FVector InputAcceleration = GetCurrentAcceleration();

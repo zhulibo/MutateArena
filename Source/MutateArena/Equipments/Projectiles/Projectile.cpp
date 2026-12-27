@@ -133,6 +133,7 @@ void AProjectile::EnsureWeaponFragCached()
 		{
 			if (UEquipmentAsset* WeaponAsset = AssetSubsystem->GetEquipmentAssetByName(ParentEquipmentName))
 			{
+				CachedEquipmentAsset = WeaponAsset;
 				CachedWeaponFrag = WeaponAsset->FindFragmentByClass<UFragWeapon>();
 			}
 		}
@@ -168,4 +169,11 @@ float AProjectile::GetImpulse(float DeclineDamage)
 	}
 
 	return 0.f;
+}
+
+float AProjectile::GetHeadshotDamageMul()
+{
+	EnsureWeaponFragCached();
+
+	return CachedEquipmentAsset ? CachedEquipmentAsset->GetHeadshotDamageMul() : 2.f;
 }

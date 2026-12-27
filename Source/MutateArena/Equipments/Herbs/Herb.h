@@ -12,8 +12,7 @@ class MUTATEARENA_API AHerb : public AActor
 public:
 	AHerb();
 	
-	UFUNCTION(Server, Reliable)
-	void ServerDestroy();
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, class AController* EventInstigator, AActor* DamageCauser) override;
 
 protected:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

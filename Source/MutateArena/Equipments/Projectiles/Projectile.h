@@ -45,6 +45,8 @@ public:
 	UFUNCTION()
 	float GetImpulse(float DeclineDamage);
 
+	float GetHeadshotDamageMul();
+
 	EEquipmentName ParentEquipmentName;
 
 	// 根据当前飞行距离更新视觉偏移
@@ -75,6 +77,8 @@ protected:
 	UPROPERTY(EditAnywhere)
 	TObjectPtr<UMaterialInterface> ImpactDecalExit;
 
+	UPROPERTY()
+	const class UEquipmentAsset* CachedEquipmentAsset = nullptr;
 	UPROPERTY()
 	const UFragWeapon* CachedWeaponFrag = nullptr;
 	bool bIsWeaponFragCached = false;

@@ -37,6 +37,7 @@ public:
 	float BHopPostLandGraceTime = 0.1f;
 	virtual void ProcessLanded(const FHitResult& Hit, float remainingTime, int32 Iterations) override;
 	virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
+	float GetCurrentMaxWalkSpeed() const;
 	virtual float GetMaxSpeed() const override;
 	
 	virtual bool StepUp(const FVector& GravDir, const FVector& Delta, const FHitResult &InHit, FStepDownResult* OutStepDownResult = nullptr) override;

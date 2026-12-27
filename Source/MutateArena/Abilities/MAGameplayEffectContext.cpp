@@ -35,12 +35,13 @@ bool FMAGameplayEffectContext::NetSerialize(FArchive& Ar, UPackageMap* Map, bool
 	}
 
 	uint8 RepBits = 0;
-	if (Ar.IsSaving() && bHasShotDirection)
+	if (Ar.IsSaving())
 	{
-		RepBits |= 1 << 0;
+		if (bHasShotDirection) RepBits |= 1 << 0;
+		if (bIsHeadshot) RepBits |= 1 << 1;
 	}
 
-	Ar.SerializeBits(&RepBits, 1);
+	Ar.SerializeBits(&RepBits, 2);
 
 	if (RepBits & (1 << 0))
 	{
@@ -51,6 +52,11 @@ bool FMAGameplayEffectContext::NetSerialize(FArchive& Ar, UPackageMap* Map, bool
 	{
 		bHasShotDirection = false;
 		ShotDirection = FVector::ZeroVector;
+	}
+
+	if (Ar.IsLoading())
+	{
+		bIsHeadshot = (RepBits & (1 << 1)) != 0;
 	}
 
 	return true;

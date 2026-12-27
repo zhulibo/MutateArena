@@ -17,7 +17,7 @@
 // 追逐目标
 EStateTreeRunStatus FStateTreeTask_HumanChase::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
-	const FInstanceDataType& InstanceData = Context.GetInstanceData<FInstanceDataType>(*this);
+	FInstanceDataType& InstanceData = Context.GetInstanceData<FInstanceDataType>(*this);
 	if (InstanceData.TargetActor == nullptr) return EStateTreeRunStatus::Failed;
 	
 	ABaseCharacter* TargetBaseCharacter = Cast<ABaseCharacter>(InstanceData.TargetActor);
@@ -34,13 +34,17 @@ EStateTreeRunStatus FStateTreeTask_HumanChase::EnterState(FStateTreeExecutionCon
 			return EStateTreeRunStatus::Failed;
 		}
 	}
+
+	InstanceData.RepathTimer = 0.f;
+	InstanceData.CachedPathPoints.Empty();
+	InstanceData.CurrentPathIndex = 1;
 	
 	return EStateTreeRunStatus::Running;
 }
 
 EStateTreeRunStatus FStateTreeTask_HumanChase::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
 {
-	const FInstanceDataType& InstanceData = Context.GetInstanceData<FInstanceDataType>(*this);
+	FInstanceDataType& InstanceData = Context.GetInstanceData<FInstanceDataType>(*this);
 	if (InstanceData.TargetActor == nullptr) return EStateTreeRunStatus::Failed;
 	
 	ABaseCharacter* TargetBaseCharacter = Cast<ABaseCharacter>(InstanceData.TargetActor);
@@ -91,19 +95,33 @@ EStateTreeRunStatus FStateTreeTask_HumanChase::Tick(FStateTreeExecutionContext& 
 		return EStateTreeRunStatus::Running;
 	}
 
-	// [6. 核心：寻路 (Pathfinding)]
-	// 这一句的意思是：“请立刻算出从 MyLoc 到 TargetActor 的路径”。
-	// 注意：Synchronously 表示“同步”，意味着会卡住主线程计算完才继续。
-	// 在每帧 Tick 里调这个其实性能消耗较大，但对于单机托管或者少量 AFK 玩家来说没问题。
-	UNavigationPath* NavPath = NavSys->FindPathToActorSynchronously(MyHumanCharacter->GetWorld(), MyLoc, InstanceData.TargetActor);
-
-	// [7. 沿着路径移动]
-	// PathPoints 是路径上的一系列点。
-	// Point[0] 是你当前站的位置。
-	// Point[1] 是你要迈出的下一步的位置。
-	if (NavPath && NavPath->PathPoints.Num() > 1)
+	// 降频更新同步寻路路径，减少 Listen Server 主线程阻塞开销
+	InstanceData.RepathTimer -= DeltaTime;
+	if (InstanceData.RepathTimer <= 0.f || InstanceData.CachedPathPoints.Num() < 2)
 	{
-		FVector NextPoint = NavPath->PathPoints[1]; // 获取下一个路点
+		UNavigationPath* NavPath = NavSys->FindPathToActorSynchronously(MyHumanCharacter->GetWorld(), MyLoc, InstanceData.TargetActor);
+		if (NavPath && NavPath->PathPoints.Num() > 1)
+		{
+			InstanceData.CachedPathPoints = NavPath->PathPoints;
+			InstanceData.CurrentPathIndex = 1;
+		}
+		else
+		{
+			InstanceData.CachedPathPoints.Empty();
+			InstanceData.CurrentPathIndex = 1;
+		}
+		InstanceData.RepathTimer = InstanceData.RepathInterval;
+	}
+
+	while (InstanceData.CurrentPathIndex < InstanceData.CachedPathPoints.Num() - 1
+		&& FVector::DistSquared2D(MyLoc, InstanceData.CachedPathPoints[InstanceData.CurrentPathIndex]) < FMath::Square(60.f))
+	{
+		++InstanceData.CurrentPathIndex;
+	}
+
+	if (InstanceData.CachedPathPoints.IsValidIndex(InstanceData.CurrentPathIndex))
+	{
+		FVector NextPoint = InstanceData.CachedPathPoints[InstanceData.CurrentPathIndex]; // 获取下一个路点
 
 		// 计算方向向量：(目的地 - 当前地).标准化
 		FVector Direction = (NextPoint - MyLoc).GetSafeNormal();
@@ -361,6 +379,9 @@ EStateTreeRunStatus FStateTreeTask_HumanWander::EnterState(FStateTreeExecutionCo
 		if (NavSys->GetRandomReachablePointInRadius(MyHumanCharacter->GetActorLocation(), InstanceData.WanderRadius, RandomNavLocation))
 		{
 			InstanceData.TargetLocation = RandomNavLocation.Location;
+			InstanceData.RepathTimer = 0.f;
+			InstanceData.CachedPathPoints.Empty();
+			InstanceData.CurrentPathIndex = 1;
 			return EStateTreeRunStatus::Running;
 		}
 	}
@@ -392,12 +413,33 @@ EStateTreeRunStatus FStateTreeTask_HumanWander::Tick(FStateTreeExecutionContext&
 		return EStateTreeRunStatus::Failed;
 	}
 
-	// 寻路并移动 (复用你在 Chase 中的逻辑，但目标换成了固定的随机坐标)
-	UNavigationPath* NavPath = NavSys->FindPathToLocationSynchronously(MyHumanCharacter->GetWorld(), MyLoc, InstanceData.TargetLocation);
-
-	if (NavPath && NavPath->PathPoints.Num() > 1)
+	// 降频更新同步寻路路径，减少 Listen Server 主线程阻塞开销
+	InstanceData.RepathTimer -= DeltaTime;
+	if (InstanceData.RepathTimer <= 0.f || InstanceData.CachedPathPoints.Num() < 2)
 	{
-		FVector NextPoint = NavPath->PathPoints[1];
+		UNavigationPath* NavPath = NavSys->FindPathToLocationSynchronously(MyHumanCharacter->GetWorld(), MyLoc, InstanceData.TargetLocation);
+		if (NavPath && NavPath->PathPoints.Num() > 1)
+		{
+			InstanceData.CachedPathPoints = NavPath->PathPoints;
+			InstanceData.CurrentPathIndex = 1;
+		}
+		else
+		{
+			InstanceData.CachedPathPoints.Empty();
+			InstanceData.CurrentPathIndex = 1;
+		}
+		InstanceData.RepathTimer = InstanceData.RepathInterval;
+	}
+
+	while (InstanceData.CurrentPathIndex < InstanceData.CachedPathPoints.Num() - 1
+		&& FVector::DistSquared2D(MyLoc, InstanceData.CachedPathPoints[InstanceData.CurrentPathIndex]) < FMath::Square(60.f))
+	{
+		++InstanceData.CurrentPathIndex;
+	}
+
+	if (InstanceData.CachedPathPoints.IsValidIndex(InstanceData.CurrentPathIndex))
+	{
+		FVector NextPoint = InstanceData.CachedPathPoints[InstanceData.CurrentPathIndex];
 		FVector Direction = (NextPoint - MyLoc).GetSafeNormal();
 
 		MyHumanCharacter->AddMovementInput(Direction, 0.5f); // 0.5f 让走动速度比追逐(1.0f)稍微慢一点，看起来更像闲逛

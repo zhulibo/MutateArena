@@ -285,8 +285,6 @@ void AHumanCharacter::OnASCInit()
 
 void AHumanCharacter::OnCombatStateTagChanged(FGameplayTag GameplayTag, int32 NewCount)
 {
-	UpdateMaxWalkSpeed();
-
 	// 换弹或切枪动作结束时，若本地玩家仍按住瞄准键且手持主副武器，自动激活瞄准（支持预瞄与切枪持续按住右键开镜）
 	if (NewCount == 0 && IsLocallyControlled() && bIsAimButtonDown && !bIsDead && CombatComp && CombatComp->GetCurWeapon() && !CombatComp->bIsAiming && ASC)
 	{
@@ -298,18 +296,14 @@ void AHumanCharacter::OnCombatStateTagChanged(FGameplayTag GameplayTag, int32 Ne
 	}
 }
 
-void AHumanCharacter::UpdateMaxWalkSpeed()
+float AHumanCharacter::GetMoveSpeedMultiplier() const
 {
-	Super::UpdateMaxWalkSpeed();
-
 	if (AEquipment* CurEquipment = CombatComp ? CombatComp->GetCurEquipment() : nullptr)
 	{
 		const UEquipmentAsset* EquipAsset = CurEquipment->GetEquipmentAsset();
-		const bool bAimingSlow = CombatComp->IsAimingMoveSlowActive();
-		const float Mul = bAimingSlow ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul();
-		GetCharacterMovement()->MaxWalkSpeed *= Mul;
-		GetCharacterMovement()->MaxWalkSpeedCrouched *= Mul;
+		return CombatComp->IsAimingMoveSlowActive() ? EquipAsset->GetAimingWalkSpeedMul() : EquipAsset->GetWalkSpeedMul();
 	}
+	return 1.f;
 }
 
 void AHumanCharacter::OnLocallyControllerReady()
@@ -513,7 +507,7 @@ void AHumanCharacter::OnDead()
 				CombatComp->Slot1Equipment = nullptr; // 置空主武器槽位指针，断开与地面掉落武器的关联
 			}
 			
-			CombatComp->ServerDestroyEquipments_Implementation(false);
+			CombatComp->DestroyEquipments(false);
 		}
 	}
 

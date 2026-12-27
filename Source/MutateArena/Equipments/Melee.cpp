@@ -10,7 +10,6 @@
 #include "MutateArena/System/GameplayTags.h"
 #include "MutateArena/Utils/LibraryCombat.h"
 #include "Kismet/GameplayStatics.h"
-#include "Herbs/Herb.h"
 #include "Net/UnrealNetwork.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "MetasoundSource.h"
@@ -22,6 +21,7 @@
 AMelee::AMelee()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 }
 
 void AMelee::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -159,6 +159,7 @@ void AMelee::OnStartSwapOut()
 void AMelee::SetAttackCollisionEnabled(bool bIsEnabled)
 {
 	bIsAttacking = bIsEnabled;
+	SetActorTickEnabled(bIsAttacking);
 
 	if (bIsAttacking)
 	{
@@ -191,17 +192,14 @@ void AMelee::ProcessMeleeHit(const FHitResult& HitResult, const FVector& TraceDi
 		HitEnemies.Add(OtherActor);
 
 		float Damage = bIsLightAttack ? FragMelee->LightAttackDamage : FragMelee->HeavyAttackDamage;
+		if (const ABaseCharacter* HitChar = Cast<ABaseCharacter>(OtherActor); HitChar && HitChar->IsHeadBone(HitResult.BoneName))
+		{
+			Damage *= GetEquipmentAsset()->GetHeadshotDamageMul();
+		}
 
 		if (OtherActor->ActorHasTag(ActorTags::BaseCharacter))
 		{
 			DropBlood(GetVisibleEquipmentMesh(), OtherActor, OtherComp, Damage, HitResult);
-		}
-		else if (OtherActor->ActorHasTag(ActorTags::Herb))
-		{
-			if (AHerb* Herb = Cast<AHerb>(OtherActor))
-			{
-				Herb->ServerDestroy();
-			}
 		}
 		else if (OtherComp && !OtherActor->ActorHasTag(ActorTags::Equipment) && 
 			(OtherComp->GetCollisionObjectType() == ECC_WorldStatic || OtherComp->GetCollisionObjectType() == ECC_WorldDynamic))
@@ -216,7 +214,7 @@ void AMelee::ProcessMeleeHit(const FHitResult& HitResult, const FVector& TraceDi
 
 		if (InstigatorCharacter->IsLocallyControlled())
 		{
-			ServerApplyDamage(OtherActor, InstigatorCharacter, Damage);
+			ServerApplyDamage(OtherActor, InstigatorCharacter, Damage, HitResult.BoneName);
 		}
 	}
 }
@@ -275,7 +273,7 @@ void AMelee::SpawnHitWallEffects(const FHitResult& HitResult, const FVector& Tra
 	}
 }
 
-void AMelee::ServerApplyDamage_Implementation(AActor* OtherActor, AHumanCharacter* InstigatorCharacter, float Damage)
+void AMelee::ServerApplyDamage_Implementation(AActor* OtherActor, AHumanCharacter* InstigatorCharacter, float Damage, FName HitBoneName)
 {
 	if (InstigatorCharacter && OtherActor)
 	{
@@ -284,6 +282,7 @@ void AMelee::ServerApplyDamage_Implementation(AActor* OtherActor, AHumanCharacte
 
 		FHitResult FakeHit;
 		FakeHit.ImpactPoint = OtherActor->GetActorLocation();
+		FakeHit.BoneName = HitBoneName;
 
 		ULibraryCombat::ApplyPointDamage(
 			OtherActor,

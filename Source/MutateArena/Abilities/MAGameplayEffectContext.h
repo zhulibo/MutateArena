@@ -20,6 +20,9 @@ public:
 	FVector GetShotDirection() const { return ShotDirection; }
 	bool HasShotDirection() const { return bHasShotDirection; }
 
+	void SetIsHeadshot(bool bInIsHeadshot) { bIsHeadshot = bInIsHeadshot; }
+	bool IsHeadshot() const { return bIsHeadshot; }
+
 	virtual UScriptStruct* GetScriptStruct() const override
 	{
 		return FMAGameplayEffectContext::StaticStruct();
@@ -45,6 +48,9 @@ protected:
 
 	UPROPERTY()
 	bool bHasShotDirection = false;
+
+	UPROPERTY()
+	bool bIsHeadshot = false;
 };
 
 template<>

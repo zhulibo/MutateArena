@@ -158,13 +158,6 @@ void UPauseMenu::Quit(EMsgResult MsgResult)
 				}
 			}
 
-			// 销毁装备
-			AHumanCharacter* HumanCharacter = Cast<AHumanCharacter>(GetOwningPlayer()->GetPawn());
-			if (HumanCharacter && HumanCharacter->CombatComp)
-			{
-				HumanCharacter->CombatComp->ServerDestroyEquipments();
-			}
-
 			BaseController->ClientTravel(MapPaths::Menu, ETravelType::TRAVEL_Absolute);
 		}
 	}

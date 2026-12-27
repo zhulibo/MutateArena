@@ -17,6 +17,18 @@ struct MUTATEARENA_API FStateTreeTask_MutantChase_InstanceData
 
 	UPROPERTY(EditAnywhere, Category = "Parameter")
 	float RotationInterpSpeed = 5.f;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	float RepathInterval = 0.25f;
+
+	UPROPERTY()
+	float RepathTimer = 0.f;
+
+	UPROPERTY()
+	TArray<FVector> CachedPathPoints;
+
+	UPROPERTY()
+	int32 CurrentPathIndex = 1;
 	
 };
 
@@ -80,6 +92,18 @@ struct MUTATEARENA_API FStateTreeTask_MutantWander_InstanceData
 	// 内部使用的变量：记录本次随机选中的目标位置
 	UPROPERTY()
 	FVector TargetLocation = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, Category = "Parameter")
+	float RepathInterval = 0.5f;
+
+	UPROPERTY()
+	float RepathTimer = 0.f;
+
+	UPROPERTY()
+	TArray<FVector> CachedPathPoints;
+
+	UPROPERTY()
+	int32 CurrentPathIndex = 1;
 
 };
 

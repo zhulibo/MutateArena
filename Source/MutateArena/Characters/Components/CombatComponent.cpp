@@ -46,8 +46,8 @@ void UCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(UCombatComponent, Slot2Equipment);
 	DOREPLIFETIME(UCombatComponent, Slot3Equipment);
 	DOREPLIFETIME(UCombatComponent, Slot4Equipment);
-	DOREPLIFETIME(UCombatComponent, CurEquipmentSlot);
-	DOREPLIFETIME(UCombatComponent, LastEquipmentSlot);
+	DOREPLIFETIME_CONDITION(UCombatComponent, CurEquipmentSlot, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(UCombatComponent, LastEquipmentSlot, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(UCombatComponent, bIsAiming, COND_SkipOwner);
 }
 
@@ -64,6 +64,17 @@ void UCombatComponent::BeginPlay()
 			DefaultFOV = HumanChar->Camera->FieldOfView;
 		}
 	}
+}
+
+void UCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HumanChar == nullptr) HumanChar = Cast<AHumanCharacter>(GetOwner());
+	if (HumanChar && HumanChar->HasAuthority())
+	{
+		DestroyEquipments(true);
+	}
+
+	Super::EndPlay(EndPlayReason);
 }
 
 void UCombatComponent::TickComponent(float DeltaSeconds, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -392,8 +403,6 @@ void UCombatComponent::RefreshCurEquipmentState()
 			UISubsystem->OnCrosshairHidden.Broadcast(bIsAiming && CurWeapon != nullptr);
 		}
 	}
-
-	HumanChar->UpdateMaxWalkSpeed();
 }
 
 void UCombatComponent::ClientPlayEquipSound_Implementation()
@@ -457,6 +466,51 @@ void UCombatComponent::InstantSwap(EEquipmentSlot TargetSlot)
 	RefreshCurEquipmentState();
 }
 
+void UCombatComponent::ClientInitEquipmentSlot_Implementation(EEquipmentSlot TargetSlot, AEquipment* TargetEquipment, EEquipmentSlot InLastSlot)
+{
+	if (HumanChar == nullptr) HumanChar = Cast<AHumanCharacter>(GetOwner());
+	if (!HumanChar) return;
+
+	if (TargetSlot == EEquipmentSlot::None)
+	{
+		if (AEquipment* OldEquip = GetCurEquipment())
+		{
+			HolsterEquipment(OldEquip);
+		}
+		CurEquipmentSlot = EEquipmentSlot::None;
+		LastEquipmentSlot = InLastSlot;
+		RefreshCurEquipmentState();
+		return;
+	}
+
+	if (CurEquipmentSlot == TargetSlot && TargetEquipment && GetCurEquipment() == TargetEquipment)
+	{
+		LastEquipmentSlot = InLastSlot;
+		RefreshCurEquipmentState();
+		return;
+	}
+
+	if (AEquipment* OldEquip = GetCurEquipment())
+	{
+		HolsterEquipment(OldEquip);
+	}
+	CurEquipmentSlot = EEquipmentSlot::None;
+
+	AEquipment* LocalEquip = GetEquipmentBySlot(TargetSlot);
+	const bool bReady = LocalEquip && (!TargetEquipment || LocalEquip == TargetEquipment);
+	if (bReady)
+	{
+		InstantSwap(TargetSlot);
+		LastEquipmentSlot = InLastSlot;
+	}
+	else
+	{
+		// 目标槽位装备 Actor 尚未复制到本地，保持 CurEquipmentSlot 等待对应 OnRep_SlotXEquipment 触发挂载
+		CurEquipmentSlot = TargetSlot;
+		LastEquipmentSlot = InLastSlot;
+	}
+}
+
 void UCombatComponent::UpdateLocalAiming(float DeltaSeconds)
 {
 	if (!HumanChar || (!HumanChar->IsLocallyControlled() && !HumanChar->bIsCurrentViewTarget)) return;
@@ -510,7 +564,7 @@ void UCombatComponent::UpdateLocalAiming(float DeltaSeconds)
 	}
 }
 
-void UCombatComponent::ServerDestroyEquipments_Implementation(bool bIsDestroySlot1)
+void UCombatComponent::DestroyEquipments(bool bIsDestroySlot1)
 {
 	if (!HumanChar || !HumanChar->HasAuthority()) return;
 

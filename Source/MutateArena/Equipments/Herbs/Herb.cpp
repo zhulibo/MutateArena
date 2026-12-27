@@ -72,7 +72,14 @@ void AHerb::OnRoundStarted()
 	Destroy();
 }
 
-void AHerb::ServerDestroy_Implementation()
+float AHerb::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	const float ActualDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	if (!HasAuthority() || Level != 2 || ActualDamage <= 0.f)
+	{
+		return 0.f;
+	}
+
 	Destroy();
+	return ActualDamage;
 }

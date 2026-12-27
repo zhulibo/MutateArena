@@ -196,10 +196,17 @@ void AMutantCharacter::OnHealthChanged(const FOnAttributeChangeData& Data)
 {
 	Super::OnHealthChanged(Data);
 
-	// 血量回满，结束回血技能
-	if (IsLocallyControlled() && Data.NewValue >= GetMaxHealth())
+	if (IsLocallyControlled())
 	{
-		EndRestoreAbility();
+		if (Data.NewValue >= GetMaxHealth())
+		{
+			EndRestoreAbility();
+		}
+		else if (Data.NewValue < Data.OldValue)
+		{
+			// 受击扣血立即打断回血；若此时处于静止状态，从受击时刻重新开始 5 秒脱战计时
+			ResetRestoreTimerIfStill();
+		}
 	}
 }
 
@@ -210,6 +217,7 @@ void AMutantCharacter::SkillButtonPressed(const FInputActionValue& Value)
 	{
 		FScopedPredictionWindow PredictionWindow(ASC, IsLocallyControlled() && !HasAuthority());
 		ASC->TryActivateAbilityByClass(MutantAsset->SkillAbility);
+		ResetRestoreTimerIfStill();
 	}
 }
 
@@ -232,6 +240,7 @@ void AMutantCharacter::MoveStarted(const FInputActionValue& Value)
 {
 	Super::MoveStarted(Value);
 
+	bIsMoveInputActive = true;
 	EndRestoreAbility();
 }
 
@@ -239,8 +248,17 @@ void AMutantCharacter::MoveCompleted(const FInputActionValue& Value)
 {
 	Super::MoveCompleted(Value);
 
-	// 血量不满，激活回血技能。
-	if (!bIsDead && GetHealth() < GetMaxHealth())
+	bIsMoveInputActive = false;
+	ResetRestoreTimerIfStill();
+}
+
+void AMutantCharacter::ResetRestoreTimerIfStill()
+{
+	if (!IsLocallyControlled() || bIsDead) return;
+
+	EndRestoreAbility();
+
+	if (!bIsMoveInputActive && GetHealth() < GetMaxHealth())
 	{
 		GetWorldTimerManager().SetTimer(StillTimerHandle, this, &ThisClass::ActivateRestoreAbility, 5.f);
 	}
@@ -249,6 +267,12 @@ void AMutantCharacter::MoveCompleted(const FInputActionValue& Value)
 // 恢复血量
 void AMutantCharacter::ActivateRestoreAbility()
 {
+	if (bIsDead || bIsMoveInputActive || GetHealth() >= GetMaxHealth()
+		|| (ASC && ASC->HasMatchingGameplayTag(TAG_ABILITY_MUTANT_ATTACK)))
+	{
+		return;
+	}
+
 	if (ASC)
 	{
 		bHasActivateRestoreAbility = true;
@@ -279,6 +303,8 @@ void AMutantCharacter::EndRestoreAbility()
 
 void AMutantCharacter::LightAttackButtonPressed(const FInputActionValue& Value)
 {
+	EndRestoreAbility();
+
 	if (ASC)
 	{
 		FScopedPredictionWindow PredictionWindow(ASC, IsLocallyControlled() && !HasAuthority());
@@ -296,10 +322,14 @@ void AMutantCharacter::LightAttackButtonReleased(const FInputActionValue& Value)
 		FGameplayEventData Payload;
 		ASC->HandleGameplayEvent(TAG_EVENT_MUTANT_ATTACK_RELEASED, &Payload);
 	}
+
+	ResetRestoreTimerIfStill();
 }
 
 void AMutantCharacter::HeavyAttackButtonPressed(const FInputActionValue& Value)
 {
+	EndRestoreAbility();
+
 	if (ASC)
 	{
 		FScopedPredictionWindow PredictionWindow(ASC, IsLocallyControlled() && !HasAuthority());
@@ -317,6 +347,8 @@ void AMutantCharacter::HeavyAttackButtonReleased(const FInputActionValue& Value)
 		FGameplayEventData Payload;
 		ASC->HandleGameplayEvent(TAG_EVENT_MUTANT_ATTACK_RELEASED, &Payload);
 	}
+
+	ResetRestoreTimerIfStill();
 }
 
 void AMutantCharacter::ServerApplyDamage_Implementation(AActor* OtherActor, float Damage)

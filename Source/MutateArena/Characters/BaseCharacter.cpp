@@ -685,10 +685,10 @@ void ABaseCharacter::OnASCInit()
 
 		ASC->RegisterGameplayTagEvent(TAG_STATE_DNA_EnhancedVision, EGameplayTagEventType::NewOrRemoved).AddUObject(ScreenEffectComp, &UScreenEffectComponent::OnEnhancedVisionTagChanged);
 
-		// 若属性已就绪（如客机 PlayerState 先同步到达，或重生时移速未变不再触发回调），主动同步一次移速
+		// 若属性已就绪（如客机 PlayerState 先同步到达，或重生时移速未变不再触发回调），主动同步一次 1 级动画参考移速
 		if (AttributeSetBase && AttributeSetBase->MaxWalkSpeed.GetBaseValue() > 0.f)
 		{
-			UpdateMaxWalkSpeed();
+			RefreshLevel1MaxWalkSpeed();
 		}
 	}
 
@@ -777,7 +777,7 @@ float ABaseCharacter::GetCharacterLevel()
 	return AttributeSetBase ? AttributeSetBase->GetCharacterLevel() : 0.f;
 }
 
-float ABaseCharacter::GetMaxWalkSpeed()
+float ABaseCharacter::GetMaxWalkSpeed() const
 {
 	return AttributeSetBase ? AttributeSetBase->GetMaxWalkSpeed() : 0.f;
 }
@@ -929,6 +929,13 @@ float ABaseCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageE
 	return 0.f;
 }
 
+bool ABaseCharacter::IsHeadBone(FName BoneName) const
+{
+	if (BoneName.IsNone()) return false;
+	if (HeadBoneNames.Contains(BoneName)) return true;
+	return BoneName.ToString().Contains(TEXT("head"), ESearchCase::IgnoreCase);
+}
+
 void ABaseCharacter::OnDead()
 {
 	bIsCurrentViewTarget = false;
@@ -1027,10 +1034,10 @@ void ABaseCharacter::OnJumpZVelocityChanged(const FOnAttributeChangeData& Data)
 
 void ABaseCharacter::OnMaxWalkSpeedChanged(const FOnAttributeChangeData& Data)
 {
-	UpdateMaxWalkSpeed();
+	RefreshLevel1MaxWalkSpeed();
 }
 
-void ABaseCharacter::UpdateMaxWalkSpeed()
+void ABaseCharacter::RefreshLevel1MaxWalkSpeed()
 {
 	// 取 BaseValue 记录 1 级标准移速，避免震撼弹等临时减速 GE 污染动画播放速率参考值
 	if (GetCharacterLevel() == 1.f && AttributeSetBase)
@@ -1041,10 +1048,6 @@ void ABaseCharacter::UpdateMaxWalkSpeed()
 			Level1MaxWalkSpeed = BaseSpeed;
 		}
 	}
-
-	const float TempMaxWalkSpeed = GetMaxWalkSpeed();
-	GetCharacterMovement()->MaxWalkSpeed = TempMaxWalkSpeed;
-	GetCharacterMovement()->MaxWalkSpeedCrouched = TempMaxWalkSpeed * 0.5f;
 }
 
 void ABaseCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
