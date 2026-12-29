@@ -1,11 +1,10 @@
 #include "Minimap.h"
-#include "MinimapIcon.h"
+#include "Components/Image.h"
+#include "Components/SizeBox.h"
+#include "Rendering/DrawElements.h"
 #include "MutateArena/System/UISubsystem.h"
 #include "MutateArena/GameStates/BaseGameState.h"
 #include "MutateArena/PlayerStates/BasePlayerState.h"
-#include "Components/CanvasPanel.h"
-#include "Components/CanvasPanelSlot.h"
-#include "Components/SizeBox.h"
 #include "MutateArena/MutateArena.h"
 #include "MutateArena/Characters/BaseCharacter.h"
 #include "MutateArena/Characters/HumanCharacter.h"
@@ -56,19 +55,36 @@ void UMinimap::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
+	if (!UMinimapComponent::IsMinimapEnabled(GetWorld()))
+	{
+		return;
+	}
+
 	if (UUISubsystem* UISubsystem = ULocalPlayer::GetSubsystem<UUISubsystem>(GetOwningLocalPlayer()))
 	{
-		UISubsystem->OnTeamPlayerStatesUpdated.AddUObject(this, &UMinimap::UpdateTeammateIcons);
+		UISubsystem->OnTeamPlayerStatesUpdated.AddUObject(this, &UMinimap::UpdateTeammateList);
 		UISubsystem->OnLocalTeamChange.AddWeakLambda(this, [this](ETeam Team)
 		{
-			UpdateTeammateIcons();
+			UpdateTeammateList();
 		});
 	}
+
+	TryBindEnvironmentManager();
 }
 
 void UMinimap::NativeConstruct()
 {
 	Super::NativeConstruct();
+
+	if (!UMinimapComponent::IsMinimapEnabled(GetWorld()))
+	{
+		SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+
+	TryBindEnvironmentManager();
+	UpdateTeammateList();
+	bForceRefreshIcons = true;
 }
 
 void UMinimap::NativeDestruct()
@@ -79,94 +95,134 @@ void UMinimap::NativeDestruct()
 		UISubsystem->OnLocalTeamChange.RemoveAll(this);
 	}
 
+	if (AEnvironmentManager* EnvManager = CachedEnvManager.Get())
+	{
+		EnvManager->OnActiveEnvironmentsChanged.RemoveAll(this);
+	}
+	CachedEnvManager.Reset();
+	DiffFloorDrawList.Reset();
+	SameFloorDrawList.Reset();
+
 	Super::NativeDestruct();
 }
 
-void UMinimap::UpdateTeammateIcons()
+void UMinimap::TryBindEnvironmentManager()
 {
-	ABaseGameState* BaseGameState = GetWorld()->GetGameState<ABaseGameState>();
-	ABasePlayerState* LocalPS = GetOwningPlayerState<ABasePlayerState>();
-	if (!BaseGameState || !LocalPS || !IconWidgetClass || !IconContainer) return;
-
-	// 初始化本地玩家图标
-	if (!LocalPlayerIcon)
+	if (CachedEnvManager.IsValid())
 	{
-		LocalPlayerIcon = CreateWidget<UMinimapIcon>(GetWorld(), IconWidgetClass);
-		if (LocalPlayerIcon)
+		return;
+	}
+
+	if (!CachedGameState.IsValid())
+	{
+		if (UWorld* World = GetWorld())
 		{
-			if (UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(IconContainer->AddChild(LocalPlayerIcon)))
-			{
-				CanvasSlot->SetAnchors(FAnchors(0.5f, 0.5f));
-				CanvasSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-				CanvasSlot->SetSize(FVector2D(MinimapConstants::IconSize, MinimapConstants::IconSize));
-				CanvasSlot->SetPosition(FVector2D(0.f, 0.f));
-			}
-			LocalPlayerIcon->UpdateIconAppearance(true, Colors::Blue);
-			LocalPlayerIcon->SetRenderTransformAngle(0.f);
-			LocalPlayerIcon->SetRenderOpacity(1.0f);
+			CachedGameState = World->GetGameState<ABaseGameState>();
 		}
 	}
 
-	// 获取并更新队友列表
+	ABaseGameState* BaseGameState = CachedGameState.Get();
+	if (BaseGameState && BaseGameState->EnvironmentManager)
+	{
+		CachedEnvManager = BaseGameState->EnvironmentManager;
+		BaseGameState->EnvironmentManager->OnActiveEnvironmentsChanged.AddUObject(this, &UMinimap::OnEnvironmentsChanged);
+		OnEnvironmentsChanged();
+	}
+}
+
+void UMinimap::OnEnvironmentsChanged()
+{
+	bIsFogActive = CachedEnvManager.IsValid() && CachedEnvManager->IsEnvironmentActive(TAG_STATE_ENV_FOG);
+	bForceRefreshIcons = true;
+}
+
+void UMinimap::UpdateTeammateList()
+{
+	if (!CachedGameState.IsValid())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			CachedGameState = World->GetGameState<ABaseGameState>();
+		}
+	}
+
+	ABaseGameState* BaseGameState = CachedGameState.Get();
+	ABasePlayerState* LocalPS = GetOwningPlayerState<ABasePlayerState>();
+	if (!BaseGameState || !LocalPS) return;
+
 	TArray<ABasePlayerState*> TeammateStates;
 	BaseGameState->GetPlayerStates(LocalPS->Team, TeammateStates);
-	TSet<ABasePlayerState*> CurrentTeammates;
 
+	CachedTeammates.Reset();
+	CachedTeammates.Reserve(TeammateStates.Num());
 	for (ABasePlayerState* PS : TeammateStates)
 	{
-		if (!PS || PS == LocalPS) continue;
+		if (!IsValid(PS) || PS == LocalPS) continue;
 
-		CurrentTeammates.Add(PS);
-
-		// 添加新队友的图标
-		if (!TeammateIconMap.Contains(PS))
+		FMinimapTeammateCache& Entry = CachedTeammates.AddDefaulted_GetRef();
+		Entry.PlayerState = PS;
+		APawn* Pawn = PS->GetPawn();
+		Entry.LastPawn = Pawn;
+		if (ABaseCharacter* BaseChar = Cast<ABaseCharacter>(Pawn))
 		{
-			if (UMinimapIcon* NewIcon = CreateWidget<UMinimapIcon>(GetWorld(), IconWidgetClass))
-			{
-				if (UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(IconContainer->AddChild(NewIcon)))
-				{
-					CanvasSlot->SetAnchors(FAnchors(0.5f, 0.5f));
-					CanvasSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-					CanvasSlot->SetSize(FVector2D(MinimapConstants::IconSize, MinimapConstants::IconSize));
-					CanvasSlot->SetPosition(FVector2D(0.f, 0.f));
-				}
-				TeammateIconMap.Add(PS, NewIcon);
-			}
+			Entry.CachedChar = BaseChar;
+			Entry.CachedHumanChar = Cast<AHumanCharacter>(BaseChar);
 		}
 	}
 
-	// 移除已不在队伍中的玩家图标
-	for (auto It = TeammateIconMap.CreateIterator(); It; ++It)
-	{
-		if (!CurrentTeammates.Contains(It.Key()))
-		{
-			if (UMinimapIcon* IconToRemove = It.Value())
-			{
-				IconToRemove->RemoveFromParent();
-			}
-			It.RemoveCurrent();
-		}
-	}
+	bForceRefreshIcons = true;
 }
 
 void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
+	if (!UMinimapComponent::IsMinimapEnabled(GetWorld()))
+	{
+		return;
+	}
+
+	constexpr float UpdateInterval = 1.f / MinimapConstants::IconUpdateFPS;
+	IconUpdateAccumulator += InDeltaTime;
+	if (!bForceRefreshIcons && IconUpdateAccumulator < UpdateInterval)
+	{
+		return;
+	}
+	IconUpdateAccumulator = bForceRefreshIcons ? 0.f : FMath::Fmod(IconUpdateAccumulator, UpdateInterval);
+	bForceRefreshIcons = false;
+	RefreshIconData();
+}
+
+void UMinimap::RefreshIconData()
+{
+	DiffFloorDrawList.Reset();
+	SameFloorDrawList.Reset();
+
+	if (!CachedEnvManager.IsValid())
+	{
+		TryBindEnvironmentManager();
+	}
+
 	APlayerController* PC = GetOwningPlayer();
 	ABasePlayerState* LocalPS = GetOwningPlayerState<ABasePlayerState>();
 	if (!PC || !LocalPS) return;
 
 	APawn* LocalPawn = PC->GetPawn();
+	if (LocalPawn != CachedLocalPawn.Get())
+	{
+		CachedLocalPawn = LocalPawn;
+		ABaseCharacter* LocalChar = Cast<ABaseCharacter>(LocalPawn);
+		CachedLocalChar = LocalChar;
+		CachedLocalHumanChar = Cast<AHumanCharacter>(LocalChar);
+	}
 
 	// 获取本地玩家状态
 	bool bIsLocalAlive = false;
 	bool bIsLocalImmune = false;
-
-	if (ABaseCharacter* LocalChar = Cast<ABaseCharacter>(LocalPawn))
+	if (ABaseCharacter* LocalChar = CachedLocalChar.Get())
 	{
 		bIsLocalAlive = !LocalChar->bIsDead;
-		if (AHumanCharacter* HumanChar = Cast<AHumanCharacter>(LocalChar))
+		if (AHumanCharacter* HumanChar = CachedLocalHumanChar.Get())
 		{
 			bIsLocalImmune = HumanChar->IsImmune();
 		}
@@ -193,131 +249,220 @@ void UMinimap::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		return; // 均无效则跳过此帧
 	}
 
-	// 更新本地玩家图标UI
-	if (LocalPlayerIcon)
-	{
-		if (bIsLocalAlive)
-		{
-			LocalPlayerIcon->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-			const FLinearColor LocalColor = bIsLocalImmune ? Colors::Yellow : Colors::Blue;
-			LocalPlayerIcon->UpdateIconAppearance(true, LocalColor);
-		}
-		else
-		{
-			LocalPlayerIcon->SetVisibility(ESlateVisibility::Hidden);
-		}
-	}
-
 	// 雾天隐藏其他玩家图标，仅保留本地玩家自身图标
-	if (ABaseGameState* BaseGameState = GetWorld()->GetGameState<ABaseGameState>())
+	if (!bIsFogActive)
 	{
-		if (BaseGameState->EnvironmentManager && BaseGameState->EnvironmentManager->IsEnvironmentActive(TAG_STATE_ENV_FOG))
+		// 小地图数学计算常量
+		constexpr float UIMapHalfSize = MinimapConstants::UISize * 0.5f;
+		static const float MaxWorldDistSq = FMath::Square(CalcMaxCornerWorldDist() * MinimapConstants::EdgeClampRadiusScale);
+		static const float TanHalfFOV = FMath::Tan(FMath::DegreesToRadians(MinimapConstants::FOV * 0.5f));
+
+		// 按小地图相机倾角与臂长构建透视投影基向量和相机世界坐标
+		const FRotationMatrix MinimapCamMat(FRotator(MinimapConstants::Pitch, SelfRot.Yaw, 0.f));
+		const FVector CamForward = MinimapCamMat.GetUnitAxis(EAxis::X);
+		const FVector CamRight = MinimapCamMat.GetUnitAxis(EAxis::Y);
+		const FVector CamUp = MinimapCamMat.GetUnitAxis(EAxis::Z);
+		const FVector CamLoc = SelfLoc - CamForward * MinimapConstants::ArmLength;
+
+		// 收集队友图标绘制数据
+		for (FMinimapTeammateCache& Entry : CachedTeammates)
 		{
-			for (const auto& Pair : TeammateIconMap)
+			ABasePlayerState* PS = Entry.PlayerState.Get();
+			if (!IsValid(PS)) continue;
+
+			APawn* TeammatePawn = PS->GetPawn();
+			if (TeammatePawn != Entry.LastPawn.Get())
 			{
-				if (Pair.Value)
-				{
-					Pair.Value->SetVisibility(ESlateVisibility::Hidden);
-				}
+				Entry.LastPawn = TeammatePawn;
+				ABaseCharacter* TeammateChar = Cast<ABaseCharacter>(TeammatePawn);
+				Entry.CachedChar = TeammateChar;
+				Entry.CachedHumanChar = Cast<AHumanCharacter>(TeammateChar);
 			}
-			return;
-		}
-	}
 
-	// 小地图数学计算常量
-	constexpr float UIMapHalfSize = MinimapConstants::UISize * 0.5f;
-	static const float MaxWorldDistSq = FMath::Square(CalcMaxCornerWorldDist() * MinimapConstants::EdgeClampRadiusScale);
-	const float TanHalfFOV = FMath::Tan(FMath::DegreesToRadians(MinimapConstants::FOV * 0.5f));
+			ABaseCharacter* TeammateChar = Entry.CachedChar.Get();
+			if (!TeammatePawn || !TeammateChar || TeammateChar->bIsDead)
+			{
+				continue;
+			}
 
-	// 按小地图相机倾角与臂长构建透视投影基向量和相机世界坐标
-	const FRotationMatrix MinimapCamMat(FRotator(MinimapConstants::Pitch, SelfRot.Yaw, 0.f));
-	const FVector CamForward = MinimapCamMat.GetUnitAxis(EAxis::X);
-	const FVector CamRight = MinimapCamMat.GetUnitAxis(EAxis::Y);
-	const FVector CamUp = MinimapCamMat.GetUnitAxis(EAxis::Z);
-	const FVector CamLoc = SelfLoc - CamForward * MinimapConstants::ArmLength;
+			// 距离与相对位置计算（先按中心到最远角的水平世界距离倍率剔除，再做相机透视投影）
+			const FVector TeammateLoc = TeammatePawn->GetActorLocation();
+			if (FVector::DistSquared2D(TeammateLoc, SelfLoc) > MaxWorldDistSq)
+			{
+				continue;
+			}
 
-	// 遍历更新队友图标
-	for (auto It = TeammateIconMap.CreateIterator(); It; ++It)
-	{
-		ABasePlayerState* PS = It.Key();
-		UMinimapIcon* Icon = It.Value();
-		if (!PS || !Icon) continue;
+			const bool bSameFloor = FMath::Abs(TeammateLoc.Z - SelfLoc.Z) <= MinimapConstants::SameFloorHeightDiff;
 
-		APawn* TeammatePawn = PS->GetPawn();
+			FVector2D UIPos;
+			const FVector CamToTarget = TeammateLoc - CamLoc;
+			const float Depth = FVector::DotProduct(CamToTarget, CamForward);
+			if (Depth <= 1.f)
+			{
+				// 处于有效距离内但落在相机背面时，按水平相对方向推到小地图外侧，由下方边框 Clamp 停靠边缘
+				const FVector LocalRel = SelfRot.UnrotateVector(TeammateLoc - SelfLoc);
+				FVector2D Dir2D(LocalRel.Y, -LocalRel.X);
+				if (!Dir2D.Normalize())
+				{
+					Dir2D = FVector2D(0.f, 1.f);
+				}
+				UIPos = Dir2D * (UIMapHalfSize * 2.f);
+			}
+			else
+			{
+				// 透视投影到小地图 UI 空间（UMG 的 Y 轴向下，对 CamUp 取反）
+				const float InvHalfExtent = 1.f / (Depth * TanHalfFOV);
+				UIPos = FVector2D(
+					FVector::DotProduct(CamToTarget, CamRight) * InvHalfExtent * UIMapHalfSize,
+					-FVector::DotProduct(CamToTarget, CamUp) * InvHalfExtent * UIMapHalfSize
+				);
+			}
 
-		// 队友状态检测
-		bool bIsTeammateAlive = false;
-		bool bIsTeammateImmune = false;
+			// 限制在小地图边框内
+			bool bClamped = false;
+			const float MaxAbsPos = FMath::Max(FMath::Abs(UIPos.X), FMath::Abs(UIPos.Y));
+			if (MaxAbsPos > UIMapHalfSize)
+			{
+				UIPos *= (UIMapHalfSize / MaxAbsPos);
+				bClamped = true;
+			}
 
-		if (ABaseCharacter* TeammateChar = Cast<ABaseCharacter>(TeammatePawn))
-		{
-			bIsTeammateAlive = !TeammateChar->bIsDead;
-			if (AHumanCharacter* HumanTeammate = Cast<AHumanCharacter>(TeammateChar))
+			bool bIsTeammateImmune = false;
+			if (AHumanCharacter* HumanTeammate = Entry.CachedHumanChar.Get())
 			{
 				bIsTeammateImmune = HumanTeammate->IsImmune();
 			}
-		}
 
-		if (!TeammatePawn || !bIsTeammateAlive)
-		{
-			Icon->SetVisibility(ESlateVisibility::Hidden);
-			continue;
-		}
+			FLinearColor Tint(bIsTeammateImmune ? Colors::Yellow : ((PS->Team == LocalPS->Team) ? Colors::Blue : Colors::Red));
+			Tint.A = bClamped ? 0.5f : 1.0f;
 
-		// 距离与相对位置计算（先按中心到最远角的水平世界距离倍率剔除，再做相机透视投影）
-		const FVector TeammateLoc = TeammatePawn->GetActorLocation();
-		if (FVector::DistSquared2D(TeammateLoc, SelfLoc) > MaxWorldDistSq)
-		{
-			Icon->SetVisibility(ESlateVisibility::Hidden);
-			continue;
-		}
+			FMinimapIconDrawData DrawData;
+			DrawData.OffsetFromCenter = FVector2f(static_cast<float>(UIPos.X), static_cast<float>(UIPos.Y));
+			DrawData.AngleRadians = FMath::DegreesToRadians(TeammatePawn->GetActorRotation().Yaw - SelfRot.Yaw);
+			DrawData.Tint = Tint;
 
-		const bool bSameFloor = FMath::Abs(TeammateLoc.Z - SelfLoc.Z) <= MinimapConstants::SameFloorHeightDiff;
-
-		FVector2D UIPos;
-		const FVector CamToTarget = TeammateLoc - CamLoc;
-		const float Depth = FVector::DotProduct(CamToTarget, CamForward);
-		if (Depth <= 1.f)
-		{
-			// 处于有效距离内但落在相机背面时，按水平相对方向推到小地图外侧，由下方边框 Clamp 停靠边缘
-			const FVector LocalRel = SelfRot.UnrotateVector(TeammateLoc - SelfLoc);
-			FVector2D Dir2D(LocalRel.Y, -LocalRel.X);
-			if (!Dir2D.Normalize())
+			if (bSameFloor)
 			{
-				Dir2D = FVector2D(0.f, 1.f);
+				SameFloorDrawList.Add(DrawData);
 			}
-			UIPos = Dir2D * (UIMapHalfSize * 2.f);
+			else
+			{
+				DiffFloorDrawList.Add(DrawData);
+			}
 		}
-		else
+	}
+
+	// 本地玩家图标始终压入同层批次末尾，保证绘制在队友图标最上层
+	if (bIsLocalAlive)
+	{
+		FLinearColor LocalTint(bIsLocalImmune ? Colors::Yellow : Colors::Blue);
+		LocalTint.A = 1.0f;
+
+		FMinimapIconDrawData LocalDrawData;
+		LocalDrawData.OffsetFromCenter = FVector2f::ZeroVector;
+		LocalDrawData.AngleRadians = 0.f;
+		LocalDrawData.Tint = LocalTint;
+		SameFloorDrawList.Add(LocalDrawData);
+	}
+}
+
+int32 UMinimap::NativePaint(
+	const FPaintArgs& Args,
+	const FGeometry& AllottedGeometry,
+	const FSlateRect& MyCullingRect,
+	FSlateWindowElementList& OutDrawElements,
+	int32 LayerId,
+	const FWidgetStyle& InWidgetStyle,
+	bool bParentEnabled) const
+{
+	const int32 MaxLayerId = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+
+	if (DiffFloorDrawList.IsEmpty() && SameFloorDrawList.IsEmpty())
+	{
+		return MaxLayerId;
+	}
+
+	const FSlateBrush* ShadowBrush = (IconShadowBrush.DrawAs != ESlateBrushDrawType::NoDrawType && IconShadowBrush.GetResourceObject() != nullptr)
+		? &IconShadowBrush
+		: nullptr;
+	const FSlateBrush* SameBrush = (SameFloorIconBrush.DrawAs != ESlateBrushDrawType::NoDrawType && SameFloorIconBrush.GetResourceObject() != nullptr)
+		? &SameFloorIconBrush
+		: nullptr;
+	const FSlateBrush* DiffBrush = (DiffFloorIconBrush.DrawAs != ESlateBrushDrawType::NoDrawType && DiffFloorIconBrush.GetResourceObject() != nullptr)
+		? &DiffFloorIconBrush
+		: SameBrush;
+
+	if (!ShadowBrush && !SameBrush && !DiffBrush)
+	{
+		return MaxLayerId;
+	}
+
+	const FGeometry& MapGeometry = (MinimapImage && MinimapImage->GetPaintSpaceGeometry().GetLocalSize().X > KINDA_SMALL_NUMBER)
+		? MinimapImage->GetPaintSpaceGeometry()
+		: AllottedGeometry;
+
+	const FVector2f MapCenter = FVector2f(MapGeometry.GetLocalSize()) * 0.5f;
+	const FVector2f IconSizeVec(MinimapConstants::IconSize, MinimapConstants::IconSize);
+	const FVector2f IconHalfSize = IconSizeVec * 0.5f;
+	const FLinearColor WidgetTint = InWidgetStyle.GetColorAndOpacityTint();
+	const ESlateDrawEffect DrawEffects = bParentEnabled ? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect;
+
+	auto DrawShadowBatch = [&](const TArray<FMinimapIconDrawData>& List, int32 DrawLayerId)
+	{
+		if (!ShadowBrush || List.IsEmpty())
 		{
-			// 透视投影到小地图 UI 空间（UMG 的 Y 轴向下，对 CamUp 取反）
-			const float InvHalfExtent = 1.f / (Depth * TanHalfFOV);
-			UIPos = FVector2D(
-				FVector::DotProduct(CamToTarget, CamRight) * InvHalfExtent * UIMapHalfSize,
-				-FVector::DotProduct(CamToTarget, CamUp) * InvHalfExtent * UIMapHalfSize
+			return;
+		}
+
+		for (const FMinimapIconDrawData& Item : List)
+		{
+			const FVector2f TopLeft = MapCenter + Item.OffsetFromCenter - IconHalfSize;
+			const FPaintGeometry PaintGeom = MapGeometry.ToPaintGeometry(IconSizeVec, FSlateLayoutTransform(TopLeft));
+			const FLinearColor ShadowTint = FLinearColor(0.9f, 0.9f, 0.9f, Item.Tint.A) * WidgetTint;
+			FSlateDrawElement::MakeRotatedBox(
+				OutDrawElements,
+				DrawLayerId,
+				PaintGeom,
+				ShadowBrush,
+				DrawEffects,
+				Item.AngleRadians,
+				TOptional<FVector2f>(),
+				FSlateDrawElement::RelativeToElement,
+				ShadowTint
 			);
 		}
+	};
 
-		Icon->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-
-		// 更新颜色与外观
-		const FLinearColor TargetColor = bIsTeammateImmune ? Colors::Yellow : ((PS->Team == LocalPS->Team) ? Colors::Blue : Colors::Red);
-		Icon->UpdateIconAppearance(bSameFloor, TargetColor);
-
-		// 限制在小地图边框内
-		const float MaxAbsPos = FMath::Max(FMath::Abs(UIPos.X), FMath::Abs(UIPos.Y));
-		if (MaxAbsPos > UIMapHalfSize)
+	auto DrawBatch = [&](const TArray<FMinimapIconDrawData>& List, const FSlateBrush* Brush, int32 DrawLayerId)
+	{
+		if (!Brush || List.IsEmpty())
 		{
-			UIPos *= (UIMapHalfSize / MaxAbsPos);
-			Icon->SetRenderOpacity(0.5f);
-		}
-		else
-		{
-			Icon->SetRenderOpacity(1.0f);
+			return;
 		}
 
-		// 应用坐标和旋转
-		Icon->SetRenderTranslation(UIPos);
-		Icon->SetRenderTransformAngle(TeammatePawn->GetActorRotation().Yaw - SelfRot.Yaw);
-	}
+		for (const FMinimapIconDrawData& Item : List)
+		{
+			const FVector2f TopLeft = MapCenter + Item.OffsetFromCenter - IconHalfSize;
+			const FPaintGeometry PaintGeom = MapGeometry.ToPaintGeometry(IconSizeVec, FSlateLayoutTransform(TopLeft));
+			FSlateDrawElement::MakeRotatedBox(
+				OutDrawElements,
+				DrawLayerId,
+				PaintGeom,
+				Brush,
+				DrawEffects,
+				Item.AngleRadians,
+				TOptional<FVector2f>(), // 未指定旋转点时默认绕 LocalSize * 0.5f 中心旋转
+				FSlateDrawElement::RelativeToElement,
+				Item.Tint * WidgetTint
+			);
+		}
+	};
+
+	// 分三层绘制（严格 <= 3 个 DrawCall）：先阴影、再异层空心、最后同层实心与本地玩家图标
+	DrawShadowBatch(DiffFloorDrawList, MaxLayerId + 1);
+	DrawShadowBatch(SameFloorDrawList, MaxLayerId + 1);
+	DrawBatch(DiffFloorDrawList, DiffBrush, MaxLayerId + 2);
+	DrawBatch(SameFloorDrawList, SameBrush, MaxLayerId + 3);
+
+	return MaxLayerId + 3;
 }

@@ -10,6 +10,8 @@ class UEnvironmentAsset;
 class UAbilitySystemComponent;
 class ABaseCharacter;
 
+DECLARE_MULTICAST_DELEGATE(FOnActiveEnvironmentsChanged);
+
 // 用于网络同步的活动环境结构体
 USTRUCT(BlueprintType)
 struct FActiveEnvironment
@@ -43,7 +45,9 @@ public:
 	UFUNCTION()
 	void DeactivateEnvironment(FGameplayTag EnvironmentTag);
 	UFUNCTION()
-	bool IsEnvironmentActive(FGameplayTag EnvironmentTag);
+	bool IsEnvironmentActive(FGameplayTag EnvironmentTag) const;
+
+	FOnActiveEnvironmentsChanged OnActiveEnvironmentsChanged;
 
 	// 玩家重生或中途加入时调用，自动补齐当前所有生效的环境效果
 	UFUNCTION()

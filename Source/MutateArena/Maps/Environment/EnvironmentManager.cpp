@@ -202,7 +202,7 @@ void AEnvironmentManager::DeactivateEnvironment(FGameplayTag EnvironmentTag)
 	}
 }
 
-bool AEnvironmentManager::IsEnvironmentActive(FGameplayTag EnvironmentTag)
+bool AEnvironmentManager::IsEnvironmentActive(FGameplayTag EnvironmentTag) const
 {
 	if (!EnvironmentTag.IsValid())
 	{
@@ -240,4 +240,5 @@ void AEnvironmentManager::RemoveEnvironmentEffects(FGameplayTag EnvironmentTag)
 void AEnvironmentManager::OnRep_ActiveEnvironments()
 {
 	// 后续重构新天气系统时在此驱动视觉过渡
+	OnActiveEnvironmentsChanged.Broadcast();
 }

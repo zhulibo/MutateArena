@@ -24,25 +24,11 @@ protected:
 	virtual void Destroyed() override;
 
 	UPROPERTY()
-	class UNiagaraComponent* SpawnedSmokeEffect;
-	UPROPERTY()
 	class UAudioComponent* SpawnedSmokeSound;
-	UPROPERTY()
-	class ASmokeBlocker* SpawnedSmokeBlocker;
 	
 	UFUNCTION()
 	void ServerExplode();
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastExplodeEffects();
-
-public:
-	// 服务端驱散烟雾（如手雷爆炸冲击）
-	void ServerDisperse();
-
-protected:
-	UFUNCTION(NetMulticast, Reliable)
-	void MulticastDisperseEffects();
-
-	bool bHasDispersed = false;
 	
 };

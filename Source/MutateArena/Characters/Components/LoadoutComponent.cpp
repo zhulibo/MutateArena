@@ -80,21 +80,24 @@ void ULoadoutComponent::ServerSpawnEquipments_Implementation(EEquipmentName Slot
 	// 若角色身上已有旧装备（如开局阶段切换 Loadout），先在服务端统一销毁清理
 	CombatComp->DestroyEquipments(true);
 
+	UWorld* World = GetWorld();
+	if (!World) return;
+
 #if WITH_EDITOR
-	if (const UDevSetting* DevSetting = GetDefault<UDevSetting>())
+	if (World->WorldType == EWorldType::PIE)
 	{
-		if (DevSetting->bIsUseCustomEquipment)
+		if (const UDevSetting* DevSetting = GetDefault<UDevSetting>())
 		{
-			Slot1Name = DevSetting->Slot1EquipmentName;
-			Slot2Name = DevSetting->Slot2EquipmentName;
-			Slot3Name = DevSetting->Slot3EquipmentName;
-			Slot4Name = DevSetting->Slot4EquipmentName;
+			if (DevSetting->bIsUseCustomEquipment)
+			{
+				Slot1Name = DevSetting->Slot1EquipmentName;
+				Slot2Name = DevSetting->Slot2EquipmentName;
+				Slot3Name = DevSetting->Slot3EquipmentName;
+				Slot4Name = DevSetting->Slot4EquipmentName;
+			}
 		}
 	}
 #endif
-
-	UWorld* World = GetWorld();
-	if (!World) return;
 
 	if (!AssetSubsystem) AssetSubsystem = World->GetGameInstance()->GetSubsystem<UAssetSubsystem>();
 	if (!AssetSubsystem) return;

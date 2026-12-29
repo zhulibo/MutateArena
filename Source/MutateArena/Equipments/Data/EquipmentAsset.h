@@ -380,19 +380,13 @@ class MUTATEARENA_API UFragSmoke : public UEquipmentFragment
 	GENERATED_BODY()
 
 public:
+	// 烟雾总持续时间（秒），会覆写体素烟雾蓝图中的 Duration
 	UPROPERTY(EditAnywhere)
 	float Duration = 12.f;
 
-	// 体素烟雾 Actor 类（留空默认使用 AVoxelSmokeVolume）
+	// 指定生成的体素烟雾蓝图子类（如 BP_VoxelSmoke_Smoke）；材质、颜色、半径、密度等参数统一在该蓝图中配置
 	UPROPERTY(EditAnywhere)
 	TSubclassOf<class AVoxelSmokeVolume> VoxelSmokeClass;
-
-	// Raymarching 材质（调用 /MutateArena/VoxelSmokeRaymarch.ush；留空则自动开启调试体素框）
-	UPROPERTY(EditAnywhere)
-	TObjectPtr<UMaterialInterface> VoxelSmokeMaterial;
-
-	UPROPERTY(EditAnywhere)
-	FLinearColor SmokeColor = FLinearColor(0.62f, 0.65f, 0.68f, 1.f);
 };
 
 UCLASS(BlueprintType)

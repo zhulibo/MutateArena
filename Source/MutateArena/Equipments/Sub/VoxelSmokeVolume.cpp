@@ -106,6 +106,8 @@ AVoxelSmokeVolume::AVoxelSmokeVolume()
 	RenderProxyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	RenderProxyMesh->SetGenerateOverlapEvents(false);
 	RenderProxyMesh->SetCastShadow(false);
+	// 首帧纹理清零并完成初始上传后再开启可见性，彻底消除脏显存闪屏
+	RenderProxyMesh->SetVisibility(false);
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMeshFinder(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMeshFinder.Succeeded())
@@ -121,20 +123,19 @@ void AVoxelSmokeVolume::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME_CONDITION(AVoxelSmokeVolume, Duration, COND_InitialOnly);
-	DOREPLIFETIME_CONDITION(AVoxelSmokeVolume, SpawnServerTime, COND_InitialOnly);
-	DOREPLIFETIME_CONDITION(AVoxelSmokeVolume, RandomSeed, COND_InitialOnly);
-	DOREPLIFETIME_CONDITION(AVoxelSmokeVolume, SmokeColor, COND_InitialOnly);
-	DOREPLIFETIME_CONDITION(AVoxelSmokeVolume, SmokeMaterial, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, Duration, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, SpawnServerTime, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ThisClass, RandomSeed, COND_InitialOnly);
 }
 
-void AVoxelSmokeVolume::InitSmokeParams(float InDuration, float InSpawnServerTime, int32 InRandomSeed, const FLinearColor& InSmokeColor, UMaterialInterface* InSmokeMaterial)
+void AVoxelSmokeVolume::InitSmokeParams(float InDuration, float InSpawnServerTime, int32 InRandomSeed)
 {
-	Duration = InDuration;
+	if (InDuration > 0.f)
+	{
+		Duration = InDuration;
+	}
 	SpawnServerTime = InSpawnServerTime;
 	RandomSeed = InRandomSeed;
-	SmokeColor = InSmokeColor;
-	SmokeMaterial = InSmokeMaterial;
 }
 
 void AVoxelSmokeVolume::BeginPlay()
@@ -146,7 +147,7 @@ void AVoxelSmokeVolume::BeginPlay()
 	EffectiveDuration = Duration;
 	LocalStartTime = GetWorld()->GetTimeSeconds();
 	GridSizeWorld = FVector(GridDim.X, GridDim.Y, GridDim.Z) * VoxelSize;
-	GridMinWorld = GetActorLocation() - FVector(GridDim.X * 0.5f, GridDim.Y * 0.5f, GridDim.Z * 0.35f) * VoxelSize;
+	GridMinWorld = GetActorLocation() - FVector(GridDim.X * 0.5f, GridDim.Y * 0.5f, GridDim.Z * VerticalOriginRatio) * VoxelSize;
 
 	const int32 TotalVoxels = GridDim.X * GridDim.Y * GridDim.Z;
 	BlockedState.Init(0, TotalVoxels);
@@ -172,9 +173,10 @@ void AVoxelSmokeVolume::BeginPlay()
 			const FVector SunDir = FindSunDirection();
 			SmokeMID->SetVectorParameterValue(FName("LightDir"), FLinearColor(SunDir.X, SunDir.Y, SunDir.Z, 0.f));
 			SmokeMID->SetVectorParameterValue(FName("SmokeColor"), SmokeColor);
+			SmokeMID->SetScalarParameterValue(FName("NoiseScale"), NoiseScale);
+			SmokeMID->SetScalarParameterValue(FName("DensityMul"), DensityMul);
 			RenderProxyMesh->SetMaterial(0, SmokeMID);
 		}
-		RenderProxyMesh->SetVisibility(true);
 	}
 	else
 	{
@@ -198,8 +200,14 @@ void AVoxelSmokeVolume::BeginPlay()
 		SetLifeSpan(Duration + 0.5f);
 	}
 
-	// 按当前已流逝时间立即更新一次（兼容 JIP 中途加入快进）
+	// 按当前已流逝时间立即计算并同步上传首帧密度，然后再显示代理网格（兼容 JIP 快进且零脏帧闪屏）
 	UpdateVoxels(0.f, GetElapsedTime());
+	UploadDensityAtlas();
+	bDensityDirty = false;
+	if (SmokeMaterial && RenderProxyMesh)
+	{
+		RenderProxyMesh->SetVisibility(true);
+	}
 	bIsInitialized = true;
 }
 
@@ -284,9 +292,11 @@ bool AVoxelSmokeVolume::IsVoxelBlocked(int32 X, int32 Y, int32 Z)
 		QueryParams.AddIgnoredActor(GetOwner());
 	}
 	const FCollisionObjectQueryParams ObjParams(ECC_WorldStatic);
-	const FCollisionShape BoxShape = FCollisionShape::MakeBox(FVector(VoxelSize * 0.42f));
+	// 水平方向保持严格防穿墙，垂直方向收窄检测盒并略微上移，避免贴地那一层体素被地面误判为实心
+	const FVector TestCenter = Center + FVector(0.f, 0.f, VoxelSize * 0.15f);
+	const FCollisionShape BoxShape = FCollisionShape::MakeBox(FVector(VoxelSize * 0.42f, VoxelSize * 0.42f, VoxelSize * 0.20f));
 
-	const bool bBlocked = GetWorld()->OverlapAnyTestByObjectType(Center, FQuat::Identity, ObjParams, BoxShape, QueryParams);
+	const bool bBlocked = GetWorld()->OverlapAnyTestByObjectType(TestCenter, FQuat::Identity, ObjParams, BoxShape, QueryParams);
 	BlockedState[Index] = bBlocked ? 2 : 1;
 	return bBlocked;
 }
@@ -296,7 +306,18 @@ void AVoxelSmokeVolume::BuildExpansionField()
 	ActiveVoxelIndices.Reset();
 	if (!GetWorld()) return;
 
+	auto IsInteriorCoord = [this](int32 X, int32 Y, int32 Z) -> bool
+	{
+		return X > 0 && X < GridDim.X - 1 && Y > 0 && Y < GridDim.Y - 1 && Z > 0 && Z < GridDim.Z - 1;
+	};
+
 	FIntVector SeedCoord = WorldPosToVoxelCoord(GetActorLocation());
+	if (GridDim.X >= 3 && GridDim.Y >= 3 && GridDim.Z >= 3)
+	{
+		SeedCoord.X = FMath::Clamp(SeedCoord.X, 1, GridDim.X - 2);
+		SeedCoord.Y = FMath::Clamp(SeedCoord.Y, 1, GridDim.Y - 2);
+		SeedCoord.Z = FMath::Clamp(SeedCoord.Z, 1, GridDim.Z - 2);
+	}
 	if (IsVoxelBlocked(SeedCoord.X, SeedCoord.Y, SeedCoord.Z))
 	{
 		// 起烟点贴墙或嵌在地面里时，向周围 26 邻域寻找最近的空体素作为种子
@@ -313,7 +334,7 @@ void AVoxelSmokeVolume::BuildExpansionField()
 						const int32 nx = SeedCoord.X + dx;
 						const int32 ny = SeedCoord.Y + dy;
 						const int32 nz = SeedCoord.Z + dz;
-						if (IsValidCoord(nx, ny, nz) && !IsVoxelBlocked(nx, ny, nz))
+						if (IsInteriorCoord(nx, ny, nz) && !IsVoxelBlocked(nx, ny, nz))
 						{
 							SeedCoord = FIntVector(nx, ny, nz);
 							bFoundOpen = true;
@@ -369,14 +390,15 @@ void AVoxelSmokeVolume::BuildExpansionField()
 					const int32 NX = CX + dx;
 					const int32 NY = CY + dy;
 					const int32 NZ = CZ + dz;
-					if (!IsValidCoord(NX, NY, NZ)) continue;
+					// 禁止激活最外圈 1 格边界，确保网格外表面恒为零密度安全壳
+					if (!IsInteriorCoord(NX, NY, NZ)) continue;
 
 					const int32 NIdx = GetVoxelIndex(NX, NY, NZ);
 					if (Visited[NIdx] || IsVoxelBlocked(NX, NY, NZ)) continue;
 
 					// 欧氏步长 * 重力偏置（下淌快、上升慢） * 确定性随机扰动
 					const float Euclid = FMath::Sqrt(static_cast<float>(dx * dx + dy * dy + dz * dz));
-					const float GravityBias = (dz < 0) ? 0.72f : ((dz > 0) ? 1.25f : 1.0f);
+					const float GravityBias = (dz < 0) ? DownwardCostMultiplier : ((dz > 0) ? UpwardCostMultiplier : 1.0f);
 					const float Jitter = VoxelSmokeInternal::DeterministicJitter(RandomSeed, NX, NY, NZ);
 					const float NewDist = Current.Dist + Euclid * GravityBias * Jitter;
 
@@ -435,6 +457,21 @@ void AVoxelSmokeVolume::CreateDensityAtlas()
 		DensityAtlas->AddressY = TA_Clamp;
 		DensityAtlas->MipGenSettings = TMGS_NoMipmaps;
 		DensityAtlas->NeverStream = true;
+
+		// 显存初始清零，避免 CreateTransient 未初始化脏数据导致首帧随机烟雾闪屏
+		if (FTexturePlatformData* PlatformData = DensityAtlas->GetPlatformData())
+		{
+			if (PlatformData->Mips.Num() > 0)
+			{
+				void* MipData = PlatformData->Mips[0].BulkData.Lock(LOCK_READ_WRITE);
+				if (MipData)
+				{
+					FMemory::Memzero(MipData, AtlasWidth * AtlasHeight);
+				}
+				PlatformData->Mips[0].BulkData.Unlock();
+			}
+		}
+
 		DensityAtlas->UpdateResource();
 	}
 }
@@ -529,13 +566,13 @@ void AVoxelSmokeVolume::OnChemistryReaction(const FChemistryReactionContext& Con
 	{
 		if (HasAuthority())
 		{
-			const float CarveRadius = Context.Radius > 0.f ? Context.Radius * 0.9f : 300.f;
-			MulticastCarveSphere(Context.Origin, CarveRadius, 1.0f, 0.28f);
+			const float CarveRadius = Context.Radius > 0.f ? Context.Radius * BlastCarveRadiusScale : 300.f;
+			MulticastCarveSphere(Context.Origin, CarveRadius, 1.0f, BlastCarveHealRate);
 
 			// 剩余寿命较短且在烟雾核心爆炸时，提前加速消散
 			const float Remaining = EffectiveDuration - GetElapsedTime();
 			const float DistSq = FVector::DistSquared(Context.Origin, GetActorLocation());
-			if (Remaining < 3.5f && DistSq < FMath::Square(260.f))
+			if (Remaining < BlastEarlyDissipateRemainingTime && DistSq < FMath::Square(BlastEarlyDissipateCoreRadius))
 			{
 				EffectiveDuration = FMath::Min(EffectiveDuration, GetElapsedTime() + 1.2f);
 				SetLifeSpan(1.4f);
@@ -546,8 +583,8 @@ void AVoxelSmokeVolume::OnChemistryReaction(const FChemistryReactionContext& Con
 
 	if (Context.ReactionTag.MatchesTag(TAG_CHEM_REACTION_PIERCE))
 	{
-		const float HoleRadius = Context.Radius > 0.f ? FMath::Max(32.f, Context.Radius * 2.5f) : 45.f;
-		CarveRay(Context.Origin, Context.Direction, HoleRadius, 1.0f, 0.9f);
+		const float HoleRadius = Context.Radius > 0.f ? FMath::Max(BulletHoleMinRadius, Context.Radius * BulletHoleRadiusMultiplier) : BulletHoleMinRadius;
+		CarveRay(Context.Origin, Context.Direction, HoleRadius, 1.0f, BulletCarveHealRate);
 	}
 }
 

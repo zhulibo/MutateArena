@@ -15,18 +15,8 @@ public:
 	AGC_MutantSmokerSkill();
 	
 	virtual bool WhileActive_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) override;
-	virtual bool OnRemove_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) override;
 
 protected:
-	UPROPERTY(EditAnywhere)
-	class UNiagaraSystem* SmokerEffect;
-	
-	UPROPERTY()
-	class UNiagaraComponent* SmokeEffectComponent;
-	
-	UPROPERTY()
-	AActor* SpawnedSmokeActor;
-	
 	UPROPERTY(EditAnywhere)
 	UMetaSoundSource* SkillActivationSound;
 	

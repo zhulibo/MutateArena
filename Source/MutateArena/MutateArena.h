@@ -78,7 +78,6 @@ namespace ActorTags
 	inline const FName HumanCharacter(TEXT("HumanCharacter"));
 	inline const FName MutantCharacter(TEXT("MutantCharacter"));
 	inline const FName Equipment(TEXT("Equipment"));
-	inline const FName SmokeActor(TEXT("SmokeActor"));
 	inline const FName Herb(TEXT("PickupHerb"));
 	inline const FName GameStateMutation(TEXT("GameStateMutation"));
 	inline const FName GameStateMelee(TEXT("GameStateMelee"));

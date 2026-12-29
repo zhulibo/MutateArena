@@ -24,10 +24,24 @@ namespace MinimapConstants
 	// 队友图标最大显示距离倍率（基于中心到小地图最远角的水平距离；需 >= 1.0，否则最远角内也会隐藏，超框但在范围内停靠边缘）
 	inline constexpr float EdgeClampRadiusScale = 1.1f;
 	
-	// 捕获间隔（20 FPS）
-	inline constexpr float CaptureInterval = 0.05f;
+	// 捕获帧率（FPS）
+	inline constexpr float CaptureFPS = 20.f;
+	// 图标数据刷新频率（Hz，无需与主画面 144+ FPS 同步）
+	inline constexpr float IconUpdateFPS = 30.f;
 	// 帧耗时过长时最多顺延帧数
 	inline constexpr int32 MaxDeferFrames = 3;
+	// 小地图捕获强制使用的 LOD 距离系数（越大越倾向低模）
+	inline constexpr float CaptureLODDistanceFactor = 3.0f;
+	// 小地图捕获最大可见距离（覆盖倾斜视锥并剔除远处背景）
+	inline constexpr float CaptureMaxViewDistance = 8000.f;
+	// 静止跳过捕获的位移平方阈值（cm^2，5cm 内视为未移动）
+	inline constexpr float CaptureMoveThresholdSq = 25.f;
+	// 静止跳过捕获的偏航角阈值（度）
+	inline constexpr float CaptureYawThresholdDeg = 0.5f;
+	// 完全静止时的保底刷新间隔（秒，保证天气/动态场景变化仍能及时体现）
+	inline constexpr double CaptureMaxIdleSeconds = 1.0;
+	// 仅隐藏命中点高于角色中心该高度以上的静态遮挡组件（避免斜向射线误隐藏脚下地板）
+	inline constexpr float OccluderMinHeightAbovePlayer = 40.f;
 }
 
 // 小地图俯视捕获（仅本地主控角色定时捕获）
@@ -43,6 +57,8 @@ public:
 	// 在角色构造函数中调用，配置吊臂和捕获组件的默认值
 	static void SetupCaptureComponents(USpringArmComponent* MinimapBoom, USceneCaptureComponent2D* MinimapCapture);
 
+	static bool IsMinimapEnabled(const UWorld* World);
+
 	void StartCapture();
 	void StopCapture();
 
@@ -57,7 +73,13 @@ protected:
 	FTimerHandle MinimapDeferTimer;
 	int32 DeferredFrames = 0;
 
+	bool bHasCapturedOnce = false;
+	FVector LastCapturedLoc = FVector::ZeroVector;
+	float LastCapturedYaw = 0.f;
+	double LastCaptureTime = 0.0;
+
 	void ScheduleNextCapture();
 	void UpdateMinimapCapture();
+	void UpdateHiddenActorsAndOccluders(UWorld* World, const FVector& PlayerLoc, const FVector& CaptureLoc);
 
 };

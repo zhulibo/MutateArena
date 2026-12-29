@@ -3,14 +3,11 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "MetaSoundSource.h"
-#include "NiagaraComponent.h"
-#include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
 #include "Components/AudioComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/GameStateBase.h"
-#include "Sub/SmokeBlocker.h"
 #include "Sub/VoxelSmokeVolume.h"
 
 ASmoke::ASmoke()
@@ -52,7 +49,7 @@ void ASmoke::ServerExplode()
 	{
 		const AGameStateBase* GS = GetWorld()->GetGameState();
 		const float ServerTime = GS ? GS->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
-		VoxelSmoke->InitSmokeParams(FragSmoke->Duration, ServerTime, FMath::Rand(), FragSmoke->SmokeColor, FragSmoke->VoxelSmokeMaterial);
+		VoxelSmoke->InitSmokeParams(FragSmoke->Duration, ServerTime, FMath::Rand());
 		UGameplayStatics::FinishSpawningActor(VoxelSmoke, SpawnTransform);
 	}
 
@@ -88,56 +85,13 @@ void ASmoke::MulticastExplodeEffects_Implementation()
 	}
 }
 
-void ASmoke::ServerDisperse()
-{
-	if (!HasAuthority() || bHasDispersed) return;
-
-	bHasDispersed = true;
-	MulticastDisperseEffects();
-	SetLifeSpan(0.5f);
-}
-
-void ASmoke::MulticastDisperseEffects_Implementation()
-{
-	if (SpawnedSmokeEffect)
-	{
-		SpawnedSmokeEffect->DestroyComponent();
-		SpawnedSmokeEffect = nullptr;
-	}
-
-	if (SpawnedSmokeSound)
-	{
-		SpawnedSmokeSound->Stop();
-		SpawnedSmokeSound->DestroyComponent();
-		SpawnedSmokeSound = nullptr;
-	}
-
-	if (SpawnedSmokeBlocker)
-	{
-		SpawnedSmokeBlocker->Destroy();
-		SpawnedSmokeBlocker = nullptr;
-	}
-}
-
 void ASmoke::Destroyed()
 {
-	if (SpawnedSmokeEffect)
-	{
-		SpawnedSmokeEffect->DestroyComponent();
-		SpawnedSmokeEffect = nullptr;
-	}
-
 	if (SpawnedSmokeSound)
 	{
 		SpawnedSmokeSound->Stop();
 		SpawnedSmokeSound->DestroyComponent();
 		SpawnedSmokeSound = nullptr;
-	}
-	
-	if (SpawnedSmokeBlocker)
-	{
-		SpawnedSmokeBlocker->Destroy();
-		SpawnedSmokeBlocker = nullptr;
 	}
 	
 	Super::Destroyed();

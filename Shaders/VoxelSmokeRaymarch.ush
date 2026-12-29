@@ -33,15 +33,42 @@ float VoxelSmokeNoise3D(float3 p)
 	return lerp(nxy0, nxy1, u.z);
 }
 
-float VoxelSmokeFBM(float3 p)
+float3 VoxelSmokeFlowWarp(float3 WorldPos, float Time, float NoiseScale)
 {
-	float v = 0.0f;
-	float amp = 0.65f;
-	v += VoxelSmokeNoise3D(p) * amp;
-	p = p * 2.07f + float3(17.3f, 9.2f, 5.7f);
-	amp *= 0.5f;
-	v += VoxelSmokeNoise3D(p) * amp;
-	return v;
+	float3 Q = WorldPos * (NoiseScale * 0.85f);
+	float T = Time * 0.65f;
+	float3 W1 = float3(
+		sin(Q.y * 1.7f + T * 1.1f) + cos(Q.z * 1.3f - T * 0.85f),
+		sin(Q.z * 1.5f + T * 0.95f) - cos(Q.x * 1.6f + T * 1.05f),
+		sin(Q.x * 1.4f - T * 0.9f) + cos(Q.y * 1.5f + T * 1.2f)
+	) * 0.5f;
+
+	float3 Q2 = Q * 1.9f + W1 * 0.8f;
+	float3 W2 = float3(
+		sin(Q2.z * 1.8f - T * 1.6f),
+		cos(Q2.x * 1.7f + T * 1.45f),
+		sin(Q2.y * 1.6f - T * 1.35f)
+	);
+
+	// 约 12~18cm 的柔和湍流位移（小于半个体素），Z 轴收敛并略微偏上，保证底部仍贴地
+	float3 Warp = W1 * 9.0f + W2 * 4.5f;
+	Warp.z = Warp.z * 0.45f + 3.0f;
+	return Warp;
+}
+
+float VoxelSmokeDynamicFBM(float3 WorldPos, float Time, float NoiseScale, out float OutMacroNoise)
+{
+	// 第 1 层：大团缓慢上升翻滚
+	float3 P1 = WorldPos * NoiseScale + float3(0.16f, -0.11f, -0.46f) * Time;
+	float N1 = VoxelSmokeNoise3D(P1);
+	OutMacroNoise = N1;
+
+	// 第 2 层：受第 1 层域扭曲驱动的反向细节涡流，避免整体刚性平移
+	float3 Swirl = float3(N1 - 0.5f, 0.5f - N1, (N1 - 0.5f) * 0.7f) * 1.15f;
+	float3 P2 = WorldPos * (NoiseScale * 2.15f) + Swirl + float3(-0.27f, 0.20f, -0.82f) * Time + float3(17.3f, 9.2f, 5.7f);
+	float N2 = VoxelSmokeNoise3D(P2);
+
+	return saturate(N1 * 0.64f + N2 * 0.36f);
 }
 
 float VoxelSmokeIGN(float2 pixelPos)
@@ -77,23 +104,55 @@ float SampleVoxelAtlas3D(Texture2D DensityAtlas, SamplerState DensityAtlasSample
 	return lerp(D0, D1, FracZ);
 }
 
-float SampleVoxelDensityWithNoise(Texture2D DensityAtlas, SamplerState DensityAtlasSampler, float3 WorldPos, float3 GridMin, float3 InvGridSize, float3 GridDim, float2 AtlasTiles, float Time, float NoiseScale)
+float SampleVoxelDensityWithNoise(
+	Texture2D DensityAtlas,
+	SamplerState DensityAtlasSampler,
+	float3 WorldPos,
+	float3 GridMin,
+	float3 InvGridSize,
+	float3 GridDim,
+	float2 AtlasTiles,
+	float Time,
+	float NoiseScale,
+	out float OutNoise,
+	out float OutMacroNoise
+)
 {
-	float3 UVW = (WorldPos - GridMin) * InvGridSize;
-	float BaseDensity = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, UVW, GridDim, AtlasTiles);
+	OutNoise = 0.0f;
+	OutMacroNoise = 0.0f;
+
+	float3 RawUVW = (WorldPos - GridMin) * InvGridSize;
+	if (any(RawUVW < 0.0f) || any(RawUVW > 1.0f))
+	{
+		return 0.0f;
+	}
+
+	// 基于未扭曲坐标做 3D 网格外边界羽化，避免翻滚位移在包围盒边界处被硬切
+	float3 EdgeDist = min(RawUVW, 1.0f - RawUVW);
+	float BoxEdgeFade = smoothstep(0.0f, 0.08f, min(EdgeDist.x, min(EdgeDist.y, EdgeDist.z)));
+	if (BoxEdgeFade <= 0.005f)
+	{
+		return 0.0f;
+	}
+
+	float3 WarpedPos = WorldPos + VoxelSmokeFlowWarp(WorldPos, Time, NoiseScale);
+	float3 WarpedUVW = (WarpedPos - GridMin) * InvGridSize;
+	float BaseDensity = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, WarpedUVW, GridDim, AtlasTiles) * BoxEdgeFade;
 	if (BaseDensity <= 0.005f)
 	{
 		return 0.0f;
 	}
 
-	// 缓慢上飘的 2-Octave 3D FBM 噪声用于侵蚀体素边缘与弹孔/手雷洞边缘，消除方块感
-	float3 NoisePos = WorldPos * NoiseScale + float3(0.18f, -0.11f, -0.35f) * Time;
-	float NoiseVal = VoxelSmokeFBM(NoisePos);
+	// 双向翻滚 + 域扭曲的动态 2 层噪声，侵蚀体素边缘与弹孔/手雷洞边缘
+	float MacroNoise = 0.0f;
+	float NoiseVal = VoxelSmokeDynamicFBM(WorldPos, Time, NoiseScale, MacroNoise);
+	OutNoise = NoiseVal;
+	OutMacroNoise = MacroNoise;
 
-	// 内部高密度区域保留实心遮挡，边缘与被炸薄的区域呈现蓬松云团侵蚀
+	// 内部高密度区域保留实心遮挡，边缘与被炸薄的区域呈现更明显的翻涌蓬松侵蚀
 	float EdgeFactor = saturate(1.0f - BaseDensity);
-	float Eroded = BaseDensity - (1.0f - NoiseVal) * lerp(0.18f, 0.65f, EdgeFactor);
-	return saturate(Eroded * 1.45f);
+	float Eroded = BaseDensity - (1.0f - NoiseVal) * lerp(0.26f, 0.78f, EdgeFactor);
+	return saturate(Eroded * 1.38f);
 }
 
 /**
@@ -144,7 +203,7 @@ float4 RenderVoxelSmoke(
 	float tNear = max(max(tMinV.x, tMinV.y), tMinV.z);
 	float tFar = min(min(tMaxV.x, tMaxV.y), tMaxV.z);
 
-	float SceneRayDist = SceneDepth / max(dot(RayDir, normalize(CameraForward)), 0.001f);
+	float SceneRayDist = SceneDepth / max(abs(dot(RayDir, normalize(CameraForward))), 0.001f);
 	float tStart = max(0.0f, tNear);
 	float tEnd = min(tFar, SceneRayDist);
 
@@ -161,7 +220,7 @@ float4 RenderVoxelSmoke(
 	float G = 0.42f;
 	float G2 = G * G;
 	float PhaseHG = (1.0f - G2) / (4.0f * 3.14159265f * pow(max(1.0f + G2 - 2.0f * G * CosTheta, 0.001f), 1.5f));
-	float ForwardScatter = lerp(0.85f, 1.45f, saturate(PhaseHG * 2.5f));
+	float ForwardScatter = lerp(0.89f, 1.15f, saturate(PhaseHG * 2.5f));
 
 	const int NumSteps = 32;
 	float RayLen = tEnd - tStart;
@@ -177,14 +236,16 @@ float4 RenderVoxelSmoke(
 		float t = tStart + (float(i) + Jitter) * StepLen;
 		float3 P = CameraPos + RayDir * t;
 
-		float D = SampleVoxelDensityWithNoise(DensityAtlas, DensityAtlasSampler, P, GridMin, InvGridSize, GridDim, AtlasTiles, Time, NoiseScale);
+		float NoiseVal = 0.0f;
+		float MacroNoise = 0.0f;
+		float D = SampleVoxelDensityWithNoise(DensityAtlas, DensityAtlasSampler, P, GridMin, InvGridSize, GridDim, AtlasTiles, Time, NoiseScale, NoiseVal, MacroNoise);
 		if (D <= 0.004f)
 		{
 			continue;
 		}
 
 		// 与实心墙体/地面的软接触淡出
-		float DepthFade = saturate((SceneRayDist - t) / 28.0f);
+		float DepthFade = saturate((SceneRayDist - t) / 8.0f);
 		D *= DepthFade;
 
 		// 沿光源方向 2-Tap 自阴影透射
@@ -192,12 +253,18 @@ float4 RenderVoxelSmoke(
 		float3 ShadowUVW2 = (P + SunDir * 115.0f - GridMin) * InvGridSize;
 		float S1 = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, ShadowUVW1, GridDim, AtlasTiles);
 		float S2 = SampleVoxelAtlas3D(DensityAtlas, DensityAtlasSampler, ShadowUVW2, GridDim, AtlasTiles);
-		float LightTrans = exp(-(S1 * 0.7f + S2 * 1.15f) * 2.4f);
+		float LightTrans = exp(-(S1 * 0.68f + S2 * 1.08f) * 1.9f);
 
-		// 顶部天光暖亮、底部环境暗灰
+		// 沿光源方向 1-Tap 动态噪声导数明暗，让翻涌的云团凹凸随时间流动
+		float3 P1Sun = (P + SunDir * 42.0f) * NoiseScale + float3(0.16f, -0.11f, -0.46f) * Time;
+		float MacroSun = VoxelSmokeNoise3D(P1Sun);
+		float BillowLight = saturate(0.56f + (MacroNoise - MacroSun) * 1.28f);
+		float PuffAO = lerp(0.81f, 1.09f, NoiseVal);
+
+		// 适度保留立体明暗对比，同时避免局部泛白
 		float HeightGrad = saturate((P.z - GridMin.z) * InvGridSize.z);
-		float3 AmbientColor = SmokeColor * lerp(0.42f, 0.82f, HeightGrad);
-		float3 DirectColor = SmokeColor * (1.25f * LightTrans * ForwardScatter);
+		float3 AmbientColor = SmokeColor * lerp(0.32f, 0.50f, HeightGrad) * PuffAO;
+		float3 DirectColor = SmokeColor * (0.42f * LightTrans * ForwardScatter * lerp(0.64f, 1.20f, BillowLight));
 		float3 StepColor = AmbientColor + DirectColor;
 
 		float StepAlpha = 1.0f - exp(-D * StepLen * DensityMul);

@@ -77,18 +77,18 @@ public:
 
 	// 每个传送门实例独立创建的 HDR RenderTarget 分辨率
 	UPROPERTY(EditAnywhere, Category = "Portal|Render")
-	int32 RenderTargetWidth = 1280;
+	int32 RenderTargetWidth = 960;
 
 	UPROPERTY(EditAnywhere, Category = "Portal|Render")
-	int32 RenderTargetHeight = 720;
+	int32 RenderTargetHeight = 540;
 
-	// 对侧实时画面最大渲染距离（超出后平滑过渡至次元漩涡并停止 SceneCapture）
+	// 对侧实时画面最大渲染距离（超出后平滑过渡至深蓝能量雾并停止 SceneCapture，蓝色边框常亮）
 	UPROPERTY(EditAnywhere, Category = "Portal|Render")
-	float MaxRenderDistance = 4000.f;
+	float MaxRenderDistance = 600.f;
 
-	// 开始向次元漩涡平滑过渡的距离
+	// 开始向深蓝能量雾平滑过渡的距离（此距离内完整显示实时对侧画面）
 	UPROPERTY(EditAnywhere, Category = "Portal|Render")
-	float FadeStartDistance = 3200.f;
+	float FadeStartDistance = 500.f;
 
 	// 对侧近裁剪平面沿出口方向前推余量（cm），用于干净裁掉紧贴目标传送门背后的墙体与贴花
 	UPROPERTY(EditAnywhere, Category = "Portal|Render")
@@ -108,6 +108,5 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> PortalMID;
 
-	float LastActiveAlpha = -1.f;
-	float LastOccludedCaptureTime = -100.f;
+	float LastPortalState = -999.f;
 };

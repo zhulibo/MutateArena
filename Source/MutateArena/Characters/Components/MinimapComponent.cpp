@@ -2,6 +2,7 @@
 
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Engine/World.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -13,9 +14,24 @@
 #if WITH_EDITOR
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
+#include "MutateArena/System/DevSetting.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
 #endif
+
+bool UMinimapComponent::IsMinimapEnabled(const UWorld* World)
+{
+#if WITH_EDITOR
+	if (World && World->WorldType == EWorldType::PIE)
+	{
+		if (const UDevSetting* DevSetting = GetDefault<UDevSetting>())
+		{
+			return DevSetting->bEnableMinimap;
+		}
+	}
+#endif
+	return true;
+}
 
 UMinimapComponent::UMinimapComponent()
 {
@@ -30,20 +46,40 @@ void UMinimapComponent::SetupCaptureComponents(USpringArmComponent* MinimapBoom,
 	MinimapBoom->bInheritPitch = false;
 	MinimapBoom->bInheritRoll = false;
 	MinimapBoom->bInheritYaw = true; // 如果设为 true，小地图会随着玩家视角旋转；如果设为 false，小地图固定上北下南
+	MinimapBoom->PrimaryComponentTick.bStartWithTickEnabled = false; // 非本地角色默认关闭吊臂 Tick，仅本地启动捕获时开启
 
 	MinimapCapture->ProjectionType = ECameraProjectionMode::Perspective; // 倾斜透视视角
 	MinimapCapture->FOVAngle = MinimapConstants::FOV; // 视野角（视需求调整）
 	MinimapCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR; // LDR 颜色直接给 UI 用最好
 	MinimapCapture->bCaptureEveryFrame = false;
 	MinimapCapture->bCaptureOnMovement = false;
+	MinimapCapture->bEnableClipPlane = false;
+	MinimapCapture->LODDistanceFactor = MinimapConstants::CaptureLODDistanceFactor;
+	MinimapCapture->MaxViewDistanceOverride = MinimapConstants::CaptureMaxViewDistance;
 	MinimapCapture->ShowFlags.SetLighting(true); // 使用真实光照渲染场景
-	MinimapCapture->ShowFlags.SetDynamicShadows(true);
-	MinimapCapture->ShowFlags.SetPostProcessing(true);
+	MinimapCapture->ShowFlags.SetPostProcessing(true); // 保留色调映射与曝光避免过曝/发灰
 	MinimapCapture->ShowFlags.SetAtmosphere(true);
 	MinimapCapture->ShowFlags.SetFog(true);
+	MinimapCapture->ShowFlags.SetDynamicShadows(true);
+	MinimapCapture->ShowFlags.SetLumenGlobalIllumination(false);
+	MinimapCapture->ShowFlags.SetLumenReflections(false);
+	MinimapCapture->ShowFlags.SetScreenSpaceReflections(false);
+	MinimapCapture->ShowFlags.SetAmbientOcclusion(false);
+	MinimapCapture->ShowFlags.SetVolumetricFog(false);
+	MinimapCapture->ShowFlags.SetBloom(false);
+	MinimapCapture->ShowFlags.SetMotionBlur(false);
+	MinimapCapture->ShowFlags.SetTemporalAA(false);
+	MinimapCapture->ShowFlags.SetAntiAliasing(false);
 	MinimapCapture->ShowFlags.SetParticles(false);
 	MinimapCapture->ShowFlags.SetSkeletalMeshes(false);
+	MinimapCapture->ShowFlags.SetHair(false); // 隐藏 MetaHuman 毛发（Groom）
+	MinimapCapture->ShowFlags.SetWidgetComponents(false); // 隐藏头顶血条（OverheadWidget）
 	MinimapCapture->ShowFlags.SetDecals(false); // 隐藏脚印、弹孔、血迹贴花
+	MinimapCapture->PostProcessBlendWeight = 1.f;
+	MinimapCapture->PostProcessSettings.bOverride_DynamicGlobalIlluminationMethod = true;
+	MinimapCapture->PostProcessSettings.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
+	MinimapCapture->PostProcessSettings.bOverride_ReflectionMethod = true;
+	MinimapCapture->PostProcessSettings.ReflectionMethod = EReflectionMethod::None;
 }
 
 void UMinimapComponent::OnRegister()
@@ -62,13 +98,23 @@ void UMinimapComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void UMinimapComponent::StartCapture()
 {
-	// 显式同步小地图相机参数，防止蓝图中保存的旧覆盖值与 UI 投影公式不一致
-	BaseChar->MinimapBoom->SetRelativeRotation(FRotator(MinimapConstants::Pitch, 0.f, 0.f));
-	BaseChar->MinimapBoom->TargetArmLength = MinimapConstants::ArmLength;
-	BaseChar->MinimapCapture->ProjectionType = ECameraProjectionMode::Perspective;
-	BaseChar->MinimapCapture->FOVAngle = MinimapConstants::FOV;
+	if (!IsMinimapEnabled(GetWorld()))
+	{
+		StopCapture();
+		return;
+	}
 
+	if (!BaseChar || !BaseChar->MinimapBoom || !BaseChar->MinimapCapture) return;
+
+	// 显式同步小地图相机与 ShowFlags 参数，防止蓝图中保存的旧覆盖值不一致
+	SetupCaptureComponents(BaseChar->MinimapBoom, BaseChar->MinimapCapture);
+	BaseChar->MinimapBoom->SetComponentTickEnabled(true);
+	BaseChar->MinimapCapture->bEnableClipPlane = false;
+	BaseChar->MinimapCapture->HiddenActors.Reset();
+	BaseChar->MinimapCapture->HiddenComponents.Reset();
 	BaseChar->MinimapCapture->bAlwaysPersistRenderingState = true; // 保留渲染状态（曝光/Lumen历史等）
+	bHasCapturedOnce = false;
+	LastCaptureTime = 0.0;
 	DeferredFrames = 0;
 	GetWorld()->GetTimerManager().ClearTimer(MinimapDeferTimer);
 	ScheduleNextCapture();
@@ -76,20 +122,31 @@ void UMinimapComponent::StartCapture()
 
 void UMinimapComponent::StopCapture()
 {
-	FTimerManager& TimerManager = GetWorld()->GetTimerManager();
-	TimerManager.ClearTimer(MinimapUpdateTimer);
-	TimerManager.ClearTimer(MinimapDeferTimer);
+	if (BaseChar && BaseChar->MinimapBoom)
+	{
+		BaseChar->MinimapBoom->SetComponentTickEnabled(false);
+	}
+	if (UWorld* World = GetWorld())
+	{
+		FTimerManager& TimerManager = World->GetTimerManager();
+		TimerManager.ClearTimer(MinimapUpdateTimer);
+		TimerManager.ClearTimer(MinimapDeferTimer);
+	}
+	bHasCapturedOnce = false;
 	DeferredFrames = 0;
 }
 
 void UMinimapComponent::ScheduleNextCapture()
 {
-	GetWorld()->GetTimerManager().SetTimer(MinimapUpdateTimer, this, &ThisClass::UpdateMinimapCapture, MinimapConstants::CaptureInterval, false);
+	GetWorld()->GetTimerManager().SetTimer(MinimapUpdateTimer, this, &ThisClass::UpdateMinimapCapture, 1.f / MinimapConstants::CaptureFPS, false);
 }
 
 void UMinimapComponent::UpdateMinimapCapture()
 {
+	if (!IsMinimapEnabled(GetWorld())) return;
+
 	UWorld* World = GetWorld();
+	if (!World || !BaseChar || !BaseChar->MinimapCapture) return;
 
 #if WITH_EDITOR
 	// 多窗口 PIE 共用同一张 RenderTarget，仅捕获当前活跃窗口避免闪烁
@@ -102,12 +159,26 @@ void UMinimapComponent::UpdateMinimapCapture()
 			: nullptr;
 		if (!ViewportWindow.IsValid() || ViewportWindow != FSlateApplication::Get().GetActiveTopLevelWindow())
 		{
+			bHasCapturedOnce = false;
 			DeferredFrames = 0;
 			ScheduleNextCapture();
 			return;
 		}
 	}
 #endif
+
+	const FVector PlayerLoc = BaseChar->GetActorLocation();
+	const float CurrentYaw = BaseChar->GetActorRotation().Yaw;
+	const double Now = World->GetTimeSeconds();
+	if (bHasCapturedOnce
+		&& FVector::DistSquared(PlayerLoc, LastCapturedLoc) < MinimapConstants::CaptureMoveThresholdSq
+		&& FMath::Abs(FMath::FindDeltaAngleDegrees(CurrentYaw, LastCapturedYaw)) < MinimapConstants::CaptureYawThresholdDeg
+		&& (Now - LastCaptureTime) < MinimapConstants::CaptureMaxIdleSeconds)
+	{
+		DeferredFrames = 0;
+		ScheduleNextCapture();
+		return;
+	}
 
 	// 当前帧繁忙或同帧重任务槽位已满时顺延到下一帧，最多顺延 MaxDeferFrames 帧
 	if (UFrameBudgetSubsystem* FrameBudget = World->GetSubsystem<UFrameBudgetSubsystem>())
@@ -126,87 +197,127 @@ void UMinimapComponent::UpdateMinimapCapture()
 
 	DeferredFrames = 0;
 
-	// 使用 MinimapCapture->HiddenActors 而不是组件的 bHiddenInSceneCapture，避免影响闪光弹的 SceneCapture
-	auto& HiddenActors = BaseChar->MinimapCapture->HiddenActors;
-	HiddenActors.Reset();
+	const FVector CaptureLoc = BaseChar->MinimapCapture->GetComponentLocation();
+	UpdateHiddenActorsAndOccluders(World, PlayerLoc, CaptureLoc);
 
-	// 隐藏场上所有角色（含 MetaHuman 毛发 Groom、OverheadWidget 及尸体）
+	BaseChar->MinimapCapture->CaptureScene();
+	bHasCapturedOnce = true;
+	LastCapturedLoc = PlayerLoc;
+	LastCapturedYaw = CurrentYaw;
+	LastCaptureTime = Now;
+	ScheduleNextCapture();
+}
+
+void UMinimapComponent::UpdateHiddenActorsAndOccluders(UWorld* World, const FVector& PlayerLoc, const FVector& CaptureLoc)
+{
+	USceneCaptureComponent2D* Capture = BaseChar->MinimapCapture;
+	Capture->bEnableClipPlane = false;
+	Capture->HiddenActors.Reset();
+	Capture->HiddenComponents.Reset();
+
+	// 隐藏场上所有角色（含存活玩家、尸体、测试角色及 MetaHuman 毛发/血条）和全部装备，避免其 bCastHiddenShadow 在小地图地面投射阴影；不影响主相机 1P 阴影
 	for (TActorIterator<ABaseCharacter> It(World); It; ++It)
 	{
-		HiddenActors.Add(*It);
+		if (IsValid(*It))
+		{
+			Capture->HiddenActors.AddUnique(*It);
+		}
 	}
 
-	// 隐藏所有装备，防止后续挂静态网格体配件时漏进小地图
 	if (ABaseGameState* BaseGameState = World->GetGameState<ABaseGameState>())
 	{
 		for (AActor* Equipment : BaseGameState->AllEquipments)
 		{
 			if (IsValid(Equipment))
 			{
-				HiddenActors.Add(Equipment);
+				Capture->HiddenActors.AddUnique(Equipment);
 			}
 		}
 	}
 
-	// 自动检测并隐藏遮挡玩家的屋顶：先判断是否处于屋顶下方或被相机视线遮挡，再按范围展开隐藏
-	const FVector PlayerLoc = BaseChar->GetActorLocation();
-	const FVector CaptureLoc = BaseChar->MinimapCapture->GetComponentLocation();
-	const FVector UpEnd = PlayerLoc + FVector(0.f, 0.f, GameConstants::MapMaxHeight);
+	// 兜底隐藏本地角色递归挂载的其他子 Actor（如未登记到 AllEquipments 的配件）
+	TArray<AActor*> AttachedActors;
+	BaseChar->GetAttachedActors(AttachedActors, false, true);
+	for (AActor* Attached : AttachedActors)
+	{
+		if (IsValid(Attached))
+		{
+			Capture->HiddenActors.AddUnique(Attached);
+		}
+	}
 
+	// 只隐藏命中的静态遮挡物组件（非全图水平 Z 裁剪），避免切掉周围高台与未遮挡建筑
 	FCollisionObjectQueryParams ObjParams;
 	ObjParams.AddObjectTypesToQuery(ECC_WorldStatic);
-	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MinimapRoofTrace), false, BaseChar);
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MinimapOccluderTrace), false, BaseChar);
 
-	// 仅隐藏整个模型底面高于玩家中心的静态物体，避免误隐藏落地的墙壁
-	auto IsOverheadActor = [&PlayerLoc](const AActor* Actor)
+	auto IsLandscapeComp = [](const UPrimitiveComponent* Comp)
 	{
-		return IsValid(Actor) && Actor->GetComponentsBoundingBox().Min.Z > PlayerLoc.Z;
+		return Comp && Comp->GetClass()->GetName().Contains(TEXT("Landscape"));
 	};
 
-	bool bShouldHideRoof = false;
-	FHitResult UpHit;
-	if (World->LineTraceSingleByObjectType(UpHit, PlayerLoc, UpEnd, ObjParams, QueryParams) && IsOverheadActor(UpHit.GetActor()))
+	// 仅底面高于玩家中心的组件视为悬空屋顶/桥面，供 Sweep 展开时使用，避免误藏落地墙壁
+	auto IsOverheadComp = [&PlayerLoc, &IsLandscapeComp](const UPrimitiveComponent* Comp)
 	{
-		bShouldHideRoof = true;
-	}
-	else
+		return Comp && !IsLandscapeComp(Comp) && Comp->Bounds.GetBox().Min.Z > PlayerLoc.Z;
+	};
+
+	bool bShouldSweepRoof = false;
+	TArray<FHitResult> Hits;
+	auto CollectOccludingComponents = [&](const FVector& Start, const FVector& End, bool bIsUpTrace)
 	{
-		TArray<FHitResult> CamLineHits;
-		if (World->LineTraceMultiByObjectType(CamLineHits, PlayerLoc, CaptureLoc, ObjParams, QueryParams))
+		Hits.Reset();
+		if (!World->LineTraceMultiByObjectType(Hits, Start, End, ObjParams, QueryParams))
 		{
-			for (const FHitResult& Hit : CamLineHits)
+			return;
+		}
+
+		for (const FHitResult& Hit : Hits)
+		{
+			UPrimitiveComponent* HitComp = Hit.GetComponent();
+			if (!HitComp || Hit.ImpactPoint.Z < PlayerLoc.Z + MinimapConstants::OccluderMinHeightAbovePlayer)
 			{
-				if (IsOverheadActor(Hit.GetActor()))
-				{
-					bShouldHideRoof = true;
-					break;
-				}
+				continue;
+			}
+			if (IsLandscapeComp(HitComp))
+			{
+				continue;
+			}
+			Capture->HiddenComponents.AddUnique(HitComp);
+			if (bIsUpTrace || IsOverheadComp(HitComp))
+			{
+				bShouldSweepRoof = true;
 			}
 		}
-	}
+	};
 
-	if (bShouldHideRoof)
+	const FVector UpStart = PlayerLoc + FVector(0.f, 0.f, 40.f);
+	const FVector UpEnd = PlayerLoc + FVector(0.f, 0.f, GameConstants::MapMaxHeight);
+	const FVector CamTraceStart = PlayerLoc + FVector(0.f, 0.f, 80.f);
+
+	CollectOccludingComponents(UpStart, UpEnd, true);
+	CollectOccludingComponents(CamTraceStart, CaptureLoc, false);
+
+	// 命中头顶遮挡或悬空屋顶时，按范围展开 Sweep 隐藏相邻拼接的悬空屋顶板，防止多块屋顶漏藏
+	if (bShouldSweepRoof)
 	{
 		const FVector SweepStart = PlayerLoc + FVector(0.f, 0.f, 120.f);
 		const FCollisionShape SweepBox = FCollisionShape::MakeBox(FVector(500.f, 500.f, 50.f));
 
-		auto SweepAndHide = [&](const FVector& SweepEnd)
+		auto SweepAndHideOverhead = [&](const FVector& SweepEnd)
 		{
-			TArray<FHitResult> SweepHits;
-			World->SweepMultiByObjectType(SweepHits, SweepStart, SweepEnd, FQuat::Identity, ObjParams, SweepBox, QueryParams);
-			for (const FHitResult& Hit : SweepHits)
+			Hits.Reset();
+			World->SweepMultiByObjectType(Hits, SweepStart, SweepEnd, FQuat::Identity, ObjParams, SweepBox, QueryParams);
+			for (const FHitResult& Hit : Hits)
 			{
-				if (AActor* HitActor = Hit.GetActor(); IsOverheadActor(HitActor))
+				if (UPrimitiveComponent* HitComp = Hit.GetComponent(); IsOverheadComp(HitComp))
 				{
-					HiddenActors.AddUnique(HitActor);
+					Capture->HiddenComponents.AddUnique(HitComp);
 				}
 			}
 		};
 
-		SweepAndHide(UpEnd);
-		SweepAndHide(CaptureLoc);
+		SweepAndHideOverhead(UpEnd);
+		SweepAndHideOverhead(CaptureLoc);
 	}
-
-	BaseChar->MinimapCapture->CaptureScene();
-	ScheduleNextCapture();
 }

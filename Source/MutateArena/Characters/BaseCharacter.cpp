@@ -231,7 +231,7 @@ void ABaseCharacter::Tick(float DeltaSeconds)
 	UpdateEyeHeightOffset(DeltaSeconds);
 
 #if WITH_EDITOR
-	if (IsLocallyControlled())
+	if (GetWorld() && GetWorld()->WorldType == EWorldType::PIE && IsLocallyControlled())
 	{
 		if (GetDefault<UDevSetting>()->bShowSpeed)
 		{
@@ -312,7 +312,10 @@ void ABaseCharacter::OnLocallyControllerReady()
 	if (AssetSubsystem && AssetSubsystem->CharacterCommonAsset)
 	{
 		SceneCapture->TextureTarget = AssetSubsystem->CharacterCommonAsset->RT_Flashbang;
-		MinimapCapture->TextureTarget = AssetSubsystem->CharacterCommonAsset->RT_Minimap;
+		if (UMinimapComponent::IsMinimapEnabled(GetWorld()))
+		{
+			MinimapCapture->TextureTarget = AssetSubsystem->CharacterCommonAsset->RT_Minimap;
+		}
 	}
 
 	// 检测挂机并激活本地感知
@@ -321,7 +324,10 @@ void ABaseCharacter::OnLocallyControllerReady()
 		AutoHostComp->StartAFKCheck();
 	}
 
-	MinimapComp->StartCapture();
+	if (UMinimapComponent::IsMinimapEnabled(GetWorld()))
+	{
+		MinimapComp->StartCapture();
+	}
 }
 
 // 计算俯仰

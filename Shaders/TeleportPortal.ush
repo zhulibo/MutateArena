@@ -61,6 +61,13 @@ float PortalRidgedArc(float2 p)
 	return sum;
 }
 
+float2 PortalRotate2D(float2 p, float angle)
+{
+	float s, c;
+	sincos(angle, s, c);
+	return float2(p.x * c - p.y * s, p.x * s + p.y * c);
+}
+
 /**
  * 实时透视传送门主着色入口（仅保留《死锁》门童风格起伏电浆边缘，蓝色系，无门框/漩涡/条纹）
  * 材质配置：Domain = Surface, BlendMode = Opaque, ShadingModel = Unlit, TwoSided = true
@@ -74,8 +81,7 @@ float PortalRidgedArc(float2 p)
  * @param Time              Time 节点输出（秒）
  * @param EdgeColor         边缘电浆主蓝色（默认 0.15, 0.58, 1.0）
  * @param EdgeCoreColor     边缘炽亮电丝核心色（默认 0.78, 0.94, 1.0）
- * @param RimWidth          边缘能量带与微折射宽度（默认 0.11）
- * @param WarpStrength      边缘折射扰动强度（默认 0.012，中心区域严格为 0 保证瞄准零视差）
+ * @param RimWidth          边缘能量带宽度（默认 0.11）
  * @param EdgeIntensity     边缘蓝光整体强度（默认 2.2）
  */
 float3 EvaluateTeleportPortal(
@@ -89,18 +95,24 @@ float3 EvaluateTeleportPortal(
 	float3 EdgeColor,
 	float3 EdgeCoreColor,
 	float RimWidth,
-	float WarpStrength,
 	float EdgeIntensity)
 {
-	float ActiveAlpha = saturate(PortalParams.z);
+	// PortalParams.z 状态编码：
+	//   0       -> 非 PIE 编辑器预览或传送门背面：纯灰色，无边缘特效
+	//   <= -1.5 -> 单向出口/未连接目标门正面（-2）：暖橙色能量雾 + 暖橙边框，不采样 RT
+	//   -1      -> 已连接目标门正面但超出渲染距离/休眠：深蓝能量雾 + 蓝色边框，不采样 RT
+	//   1..2    -> 已连接目标门正面实时画面（LiveAlpha = z - 1）：实时画面与深蓝能量雾平滑过渡 + 蓝色边框常亮
 	float SafeEyeAdapt = max(EyeAdaptation, 1e-4f);
 	float3 InactiveGrey = float3(0.18f, 0.18f, 0.18f);
 
-	// 非 PIE 预览、传送门背面或超出渲染距离时直接显示纯灰色，不运行任何边缘特效
-	if (ActiveAlpha <= 0.001f)
+	if (abs(PortalParams.z) < 0.25f)
 	{
 		return InactiveGrey / SafeEyeAdapt;
 	}
+
+	bool bUnlinkedPortal = (PortalParams.z <= -1.5f);
+	bool bSampleLiveRT = (PortalParams.z >= 0.5f);
+	float LiveAlpha = bSampleLiveRT ? saturate(PortalParams.z - 1.0f) : 0.0f;
 
 	// 1. 对应 2.0m 宽 × 2.6m 高门面比例，保证上下与左右四条边光带物理宽度及噪波比例一致
 	const float PortalAspectY = 1.3f;
@@ -110,30 +122,38 @@ float3 EvaluateTeleportPortal(
 	float EdgeDistY = min(MeshUV.y, 1.0f - MeshUV.y) * PortalAspectY;
 	float EdgeDist = min(EdgeDistX, EdgeDistY);
 
-	float2 Centered = float2(0.5f, 0.5f * PortalAspectY) - AspectUV;
-	float CenterLen = length(Centered);
-	float2 InwardDir = (CenterLen > 1e-4f) ? (Centered / CenterLen) : float2(0.0f, 1.0f);
-	float2 TangentDir = float2(-InwardDir.y, InwardDir.x);
+	const float TwoPi = 6.2831853f;
+	float2 Centered = AspectUV - float2(0.5f, 0.5f * PortalAspectY);
 
-	float Wave1 = PortalFBM(AspectUV * 4.5f + TangentDir * (Time * 0.45f) - InwardDir * (Time * 0.18f));
-	float Wave2 = PortalFBM(AspectUV * 10.5f - TangentDir * (Time * 0.72f) - InwardDir * (Time * 0.30f));
-	float ArcDetail = PortalRidgedArc(AspectUV * 13.0f + TangentDir * (Time * 0.85f) + float2(Wave1, Wave2) * 1.4f);
+	// 使用刚体旋转 + 空间常量平移驱动噪波（空间频率恒定，不随 Time 增大变密）
+	float2 P1 = PortalRotate2D(Centered, frac(Time * 0.029f) * TwoPi) * 4.5f + float2(Time * 0.22f, -Time * 0.16f);
+	float2 P2 = PortalRotate2D(Centered, -frac(Time * 0.020f) * TwoPi) * 10.5f + float2(-Time * 0.32f, Time * 0.26f);
+	float Wave1 = PortalFBM(P1);
+	float Wave2 = PortalFBM(P2);
+	float2 P3 = PortalRotate2D(Centered, frac(Time * 0.019f) * TwoPi) * 13.0f + float2(Time * 0.38f, Time * 0.31f) + float2(Wave1, Wave2) * 1.4f;
+	float ArcDetail = PortalRidgedArc(P3);
 
-	// 2. 仅边缘区域轻微折射扰动（门心 >= RimWidth 严格为 0 偏移，保证跨门瞄准精准）
+	// 2. 视口屏幕空间到传送门 RenderTarget 的严格无畸变透视映射，并与能量雾平滑混合
 	float SafeRim = max(RimWidth, 0.01f) * 0.82f;
-	float RimMask = 1.0f - smoothstep(0.0f, SafeRim, EdgeDist);
-	float2 WarpOffset = (InwardDir * (Wave1 - 0.5f) + TangentDir * (Wave2 - 0.5f)) * (WarpStrength * RimMask * RimMask);
+	float SubtleMist = PortalFBM(AspectUV * 2.8f + float2(Time * 0.12f, -Time * 0.16f));
+	float3 MistHDR = bUnlinkedPortal
+		? lerp(float3(0.048f, 0.020f, 0.008f), float3(0.115f, 0.046f, 0.016f), SubtleMist)
+		: lerp(float3(0.012f, 0.026f, 0.055f), float3(0.025f, 0.065f, 0.135f), SubtleMist);
 
-	// 3. 视口屏幕空间到传送门 RenderTarget 的无畸变透视映射
-	float2 UVScale = (PortalParams.x > 0.01f && PortalParams.y > 0.01f) ? PortalParams.xy : float2(1.0f, 1.0f);
-	float SceneBrightness = (PortalParams.w > 0.01f) ? PortalParams.w : 1.0f;
+	float3 CapturedHDR = MistHDR;
+	if (bSampleLiveRT && LiveAlpha > 0.001f)
+	{
+		float2 UVScale = (PortalParams.x > 0.01f && PortalParams.y > 0.01f) ? PortalParams.xy : float2(1.0f, 1.0f);
+		float SceneBrightness = (PortalParams.w > 0.01f) ? PortalParams.w : 1.0f;
 
-	float2 BasePortalUV = float2(0.5f, 0.5f) + (ScreenUV - float2(0.5f, 0.5f)) * UVScale;
-	float2 SampleUV = clamp(BasePortalUV + WarpOffset, float2(0.002f, 0.002f), float2(0.998f, 0.998f));
+		float2 BasePortalUV = float2(0.5f, 0.5f) + (ScreenUV - float2(0.5f, 0.5f)) * UVScale;
+		float2 SampleUV = saturate(BasePortalUV);
 
-	float3 CapturedHDR = max(PortalTex.SampleLevel(PortalTexSampler, SampleUV, 0.0f).rgb, float3(0.0f, 0.0f, 0.0f)) * SceneBrightness;
+		float3 LiveHDR = max(PortalTex.SampleLevel(PortalTexSampler, SampleUV, 0.0f).rgb, float3(0.0f, 0.0f, 0.0f)) * SceneBrightness;
+		CapturedHDR = lerp(MistHDR, LiveHDR, LiveAlpha);
+	}
 
-	// 4. 死锁门童风格起伏电浆边缘（纯蓝色系，无外框、无条纹、无中心压暗）
+	// 4. 死锁门童风格起伏电浆边缘（双向门常亮蓝色系；单向出口门用暖橙色区分；无外框、无条纹、无中心压暗）
 	float RibbonWidth = SafeRim * (0.30f + 0.52f * (Wave1 * 0.65f + Wave2 * 0.35f));
 
 	// 柔浪电浆主体带与柔和外散光晕（收缩衰减半径，避免发白雾化门内画面）
@@ -148,17 +168,21 @@ float3 EvaluateTeleportPortal(
 
 	// 控制 HDR 峰值，防止亮墙底色下经 ACES 过曝漂白成纯白
 	float EffectiveIntensity = EdgeIntensity * 0.34f;
-	float3 RichBlue = EdgeColor * float3(0.42f, 0.72f, 1.0f);
+	float3 ActiveEdgeColor = bUnlinkedPortal ? float3(1.0f, 0.48f, 0.10f) : EdgeColor;
+	float3 ActiveCoreColor = bUnlinkedPortal ? float3(1.0f, 0.90f, 0.72f) : EdgeCoreColor;
+	float3 RichTint = bUnlinkedPortal
+		? (ActiveEdgeColor * float3(1.0f, 0.62f, 0.25f))
+		: (ActiveEdgeColor * float3(0.42f, 0.72f, 1.0f));
 
-	// 主体蓝光带采用适度压底混合，保证在亮灰白墙前依然呈现饱满电蓝色
+	// 主体光带采用适度压底混合，保证在亮灰白墙前依然呈现饱满色彩
 	float RibbonAlpha = saturate((BandMask * 0.62f + SoftGlow * 0.38f));
-	float3 TintedScene = lerp(CapturedHDR, RichBlue * (0.55f + 0.55f * EffectiveIntensity), RibbonAlpha * 0.72f);
+	float3 TintedScene = lerp(CapturedHDR, RichTint * (0.55f + 0.55f * EffectiveIntensity), RibbonAlpha * 0.72f);
 
-	// 仅最细核心电丝与跳动电火花混入浅冰白高光
+	// 仅最细核心电丝与跳动电火花混入浅色高光
 	float CoreEnergy = (CoreLine * 0.78f + OuterCore * 0.42f + Sparks * 0.85f) * EffectiveIntensity;
 	float CoreMask = saturate((CoreLine * 0.72f + Sparks * 0.65f) * 0.72f);
-	float3 CoreGlow = lerp(EdgeColor, EdgeCoreColor, CoreMask) * CoreEnergy;
+	float3 CoreGlow = lerp(ActiveEdgeColor, ActiveCoreColor, CoreMask) * CoreEnergy;
 
-	float3 ActiveHDR = TintedScene + RichBlue * (SoftGlow * 0.22f * EffectiveIntensity) + CoreGlow;
-	return lerp(InactiveGrey, ActiveHDR, ActiveAlpha) / SafeEyeAdapt;
+	float3 ActiveHDR = TintedScene + RichTint * (SoftGlow * 0.22f * EffectiveIntensity) + CoreGlow;
+	return ActiveHDR / SafeEyeAdapt;
 }

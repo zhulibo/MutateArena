@@ -35,6 +35,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Dev")
 	bool bShowSpeed = false;
 
+	UPROPERTY(Config, EditAnywhere, Category = "Dev")
+	bool bEnableMinimap = false;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Mutation")
 	bool bUseMutationSettings = true;
 	UPROPERTY(Config, EditAnywhere, Category = "Mutation")
